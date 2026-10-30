@@ -196,7 +196,7 @@ function collapseMarkdown(md: string): string {
     .trim();
 }
 
-function htmlToMarkdown(html: string, baseUrl: string): string {
+export function htmlToMarkdown(html: string, baseUrl: string): string {
   let s = html;
 
   // 0 — Normalize CRLF/CR to LF. Every collapse below matches \n only, so

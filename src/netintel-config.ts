@@ -198,6 +198,11 @@ export const pricing = {
   domainDueDiligence: "$0.20",
   domainReportFull: "$0.25",
   emailReportFull: "$0.15",
+  // Sales-lead check (GET/POST /lead/check): verify + SPF/DKIM/DMARC + domain
+  // age → yes/risky/no. Owner's price, 2026-10-17 — deliberately a lead-gen
+  // price, under the "above the dearest part" floor the other aggregators use
+  // (domain-age alone is $0.030 but earned $0.51 in 180 days).
+  leadCheck: "$0.005",
   ipReportFull: "$0.20",
   urlSafetyFull: "$0.15",
   // Composite domain trust/risk bundle (POST /domain/vendor-risk). Priced on the
@@ -266,6 +271,10 @@ export const pricing = {
   webExtract: "$0.003",
   // Raw fetch sibling of /web/extract (same price, keyless ⇒ pure margin).
   webFetch: "$0.003",
+  // Stateful "what changed since my last check" page monitor (WATCH-BATCH-HANDOFF.md); zero COGS.
+  webMonitor: "$0.003",
+  // Stateful "what changed since my last check" domain monitor (WATCH-BATCH-HANDOFF.md); zero COGS.
+  domainWatch: "$0.005",
   // PDF → Markdown, text layer only (in-process pdf.js, zero COGS; no OCR).
   // $0.005 = the category leader's price (2026-10-10 Bazaar pull); owner-confirmed
   // 2026-10-10 (the Wedge A proposal's $0.01 assumed OCR, at $0.004/page upstream).
@@ -650,6 +659,9 @@ export const timeouts = {
   domainReportFull: 5000,
   // Per-sub-service timeout for the email-report-full aggregator.
   emailReportFull: 5000,
+  // Per-section deadline for /lead/check's company checks (email auth and
+  // domain age run concurrently; a slow one reports {error:"timeout"}).
+  leadCheck: 6000,
   // Per-sub-service timeout for the ip-report-full aggregator.
   ipReportFull: 5000,
   // Per-sub-service timeout for the url-safety-full aggregator.
@@ -705,6 +717,10 @@ export const timeouts = {
   webExtract: 12000,
   // Data APIs (ArcGIS, open-data portals) are slow — the whole point vs extract's 12s.
   webFetch: 25000,
+  // /web/monitor: one deadline over every hop + the (≤2 MB) body read.
+  webMonitor: 20000,
+  // /domain/watch: wall for up to seven concurrent checks, each under its own deadline.
+  domainWatch: 15000,
   // /pdf/parse URL mode: one deadline over every hop + the (≤10 MB) body read.
   pdfParseFetch: 20000,
   // One POST to Exa's /search for GET|POST /exa/search (+ /web/search alias).

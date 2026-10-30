@@ -69,6 +69,8 @@ const TAG_OVERRIDES: Record<string, string[]> = {
   "/iban/validate": ["iban", "iban validation", "bank account check", "sepa", "payment validation"],
   "/market/snapshot": ["market data", "market briefing", "fear and greed", "crypto snapshot", "no api key"],
   "/web/fetch": ["fetch url", "retrieve url content", "web content", "json api", "http get"],
+  "/domain/watch": ["domain monitoring", "dns change alerts", "ssl expiry monitoring", "certificate transparency alerts", "domain hijack detection"],
+  "/web/monitor": ["monitor web page for changes", "website change detection", "page change alerts", "diff a web page", "watch a url"],
   "/web/extract": ["web content", "retrieve url content", "read webpage", "html to markdown", "web reader"],
   "/pdf/parse": ["pdf to text", "pdf parser", "pdf to markdown", "extract text from pdf", "document parsing"],
   "/page-extract/read": ["read webpage", "web content", "url to markdown", "page reader", "article extract"],
@@ -82,6 +84,8 @@ const TAG_OVERRIDES: Record<string, string[]> = {
   "/exa/contents": ["exa contents", "page text", "url to text", "web content", "read webpage"],
   "/exa/answer": ["exa answer", "web answer", "question answering", "grounded answer", "cited answer"],
   "/email/verify": ["email verification", "verify email", "email deliverability", "email validation", "mx check"],
+  // Prospecting agents (our one repeat buyer) phrase it as a lead, not an email.
+  "/lead/check": ["sales lead check", "verify a sales lead", "lead email verification", "prospect email check", "lead qualification"],
   // Mercator (Tempo's tool router, mercator.sh) turns these tags into the record's
   // aliases/capabilities and keys alias_match/capability_match on EXACT phrases —
   // the 2026-10-07 probe lost "email deliverability check" to a competitor whose

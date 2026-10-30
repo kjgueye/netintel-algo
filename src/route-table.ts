@@ -73,10 +73,13 @@ import { breachCheckRouter } from "./routes/breach-check.js";
 import { domainAvailabilityRouter } from "./routes/domain-availability.js";
 import { emailIntelRouter } from "./routes/email-intel.js";
 import { emailVerifyRouter } from "./routes/email-verify.js";
+import { leadCheckRouter } from "./routes/lead-check.js";
 import { ogScraperRouter } from "./routes/og-scraper.js";
 import { pageExtractRouter } from "./routes/page-extract.js";
 import { webExtractRouter } from "./routes/web-extract.js";
 import { webFetchRouter } from "./routes/web-fetch.js";
+import { webMonitorRouter } from "./routes/web-monitor.js";
+import { domainWatchRouter } from "./routes/domain-watch.js";
 import { exaSearchRouter } from "./routes/exa-search.js";
 import { exaContentsRouter } from "./routes/exa-contents.js";
 import { exaAnswerRouter } from "./routes/exa-answer.js";
@@ -338,6 +341,103 @@ const webFetchPostRouteConfig = {
   },
 };
 
+// /web/monitor — stateful page-change check, GET (?url=&watch_id=) or POST ({"url","watch_id"}).
+// Same dual-method pattern as /web/fetch. Keep the blob terse: it is echoed into the paymentPayload.
+const webMonitorInputSchema = {
+  type: "object",
+  properties: {
+    url: { type: "string", description: "Absolute http(s) URL to monitor. Aliases: target, page, link" },
+    watch_id: {
+      type: "string",
+      description: "Your job id (1-64 chars A-Za-z0-9_.:-); keeps watches apart when one wallet serves many agents",
+    },
+  },
+  required: ["url"],
+};
+const webMonitorInput = { url: "https://www.eia.gov/todayinenergy/", watch_id: "eia-daily" };
+const webMonitorBase = {
+  accepts: paidAccepts(pricing.webMonitor),
+  description:
+    "Monitor a web page for changes — fetch a URL, compare it with your previous check and return changed true/false, the added and removed lines, the percent changed and the new content only when it changed. First call stores the baseline; repeat with the same watch_id from your cron. Works on HTML (readable text), JSON (canonical keys) and plain text; conditional GET; no API key.",
+  mimeType: "application/json",
+};
+const webMonitorOutput = {
+  schema: {
+    type: "object",
+    properties: {
+      changed: { type: ["boolean", "null"], description: "null on the baseline call" },
+      change_pct: { type: ["number", "null"] },
+      diff: { type: ["object", "null"], description: "added/removed lines with counts" },
+      summary: { type: "string" },
+    },
+  },
+  example: {
+    changed: true,
+    change_pct: 6.1,
+    diff: { added: ["Natural gas prices rose 4%"], removed: ["Natural gas prices fell 2%"], added_count: 1, removed_count: 1, truncated: false },
+    summary: "changed: +1 / −1 lines (6.1%)",
+  },
+};
+// /domain/watch — stateful domain-change monitor, GET (?domain=&watch_id=). Keep the blob terse: it is echoed into the paymentPayload.
+const domainWatchRouteConfig = {
+  accepts: paidAccepts(pricing.domainWatch),
+  description:
+    "Monitor a domain for changes — DNS records, nameservers, MX, SPF and DMARC, TLS certificate and expiry, newly issued certificates in CT logs, registrar and expiration via RDAP, and the live site's redirect and title, compared with your previous check: changed true/false, field-level before/after and plain alerts (nameservers changed, cert expiring, new cert issued, DMARC removed). Repeat with the same watch_id.",
+  mimeType: "application/json",
+  extensions: {
+    ...declareDiscoveryExtension({
+      inputSchema: {
+        type: "object",
+        properties: {
+          domain: { type: "string", description: "Bare domain to monitor. Aliases: host, name, target" },
+          watch_id: {
+            type: "string",
+            description: "Your job id (1-64 chars A-Za-z0-9_.:-); keeps watches apart when one wallet serves many agents",
+          },
+        },
+        required: ["domain"],
+      },
+      input: { domain: "example.com", watch_id: "brand-watch" },
+      output: {
+        schema: {
+          type: "object",
+          properties: {
+            changed: { type: ["boolean", "null"], description: "null on the baseline call" },
+            alerts: { type: "array", items: { type: "object" } },
+            summary: { type: "string" },
+          },
+        },
+        example: {
+          changed: true,
+          alerts: [{ code: "ns_changed", severity: "critical", detail: "nameservers changed" }],
+          summary: "1 change, 1 critical alert: ns_changed",
+        },
+      },
+    }),
+  },
+};
+const webMonitorRouteConfig = {
+  ...webMonitorBase,
+  extensions: {
+    ...declareDiscoveryExtension({
+      inputSchema: webMonitorInputSchema,
+      input: webMonitorInput,
+      output: webMonitorOutput,
+    }),
+  },
+};
+const webMonitorPostRouteConfig = {
+  ...webMonitorBase,
+  extensions: {
+    ...declareDiscoveryExtension({
+      bodyType: "json",
+      inputSchema: webMonitorInputSchema,
+      input: webMonitorInput,
+      output: webMonitorOutput,
+    }),
+  },
+};
+
 // /email/verify — boolean-first deliverability gate, GET (?email=) or POST
 // ({"email"}) — same dual-method pattern as web/fetch above. Thin presentation
 // of /email-intel/analyze's existing logic (shares runEmailIntel) under the
@@ -419,6 +519,65 @@ const emailVerifyPostRouteConfig = {
       output: emailVerifyOutput,
     }),
   },
+};
+
+// /lead/check — sales-lead check for prospecting agents (src/routes/lead-check.ts):
+// /email/verify + /email-auth + /domain-age/check in one call → yes/risky/no.
+// GET (?email=) or POST ({"email"}), like /email/verify. The example below is
+// a real response (jane.doe@stripe.com, 2026-10-17), trimmed to 2 MX records
+// to keep the blob terse — it is echoed into every paymentPayload.
+const leadCheckInputSchema = {
+  type: "object",
+  properties: {
+    email: {
+      type: "string",
+      description: "The lead's email address, 3-320 chars. Aliases: address, email_address, emailAddress, lead, e, q, to",
+    },
+  },
+  required: ["email"],
+};
+const leadCheckInput = { email: "jane.doe@stripe.com" };
+const leadCheckOutput = {
+  schema: {
+    type: "object",
+    properties: {
+      email: { type: "string" },
+      verdict: { type: "string", description: "yes | risky | no" },
+      safe_to_email: { type: "boolean" },
+      reasons: { type: "array", items: { type: "object" }, description: "{code, detail}; codes: ok, invalid_format, no_mail_server, disposable_address, domain_not_resolving, role_address, personal_address, new_domain, no_email_authentication" },
+      address: { type: "object" },
+      company: { type: "object", description: "null for free personal mailboxes; sections may be {error}" },
+      partial: { type: "boolean" },
+    },
+  },
+  example: {
+    email: "jane.doe@stripe.com",
+    verdict: "yes",
+    safe_to_email: true,
+    reasons: [{ code: "ok", detail: "address and company domain look legitimate" }],
+    address: { format_valid: true, mx_found: true, mx_records: ["aspmx.l.google.com", "alt1.aspmx.l.google.com"], disposable: false, role_based: false, free_provider: false, business_email: true },
+    company: {
+      domain: "stripe.com",
+      email_setup: { resolves: true, grade: "A", spf: true, dkim: true, dmarc: true, dmarc_policy: "reject" },
+      domain_age: { created_at: "1995-09-12T04:00:00Z", age_days: 11358, maturity: "established", source: "rdap" },
+    },
+    partial: false,
+    smtp_checked: false,
+  },
+};
+const leadCheckBase = {
+  accepts: paidAccepts(pricing.leadCheck),
+  description:
+    "Check a sales lead before outreach — one call verifies the email address (syntax, MX, disposable/role/free-provider), the company's email setup (SPF/DKIM/DMARC) and its domain age, and returns a verdict: yes, risky or no, with machine-readable reasons. Free personal mailboxes skip the company checks. DNS-level only — no SMTP mailbox probe.",
+  mimeType: "application/json",
+};
+const leadCheckRouteConfig = {
+  ...leadCheckBase,
+  extensions: { ...declareDiscoveryExtension({ inputSchema: leadCheckInputSchema, input: leadCheckInput, output: leadCheckOutput }) },
+};
+const leadCheckPostRouteConfig = {
+  ...leadCheckBase,
+  extensions: { ...declareDiscoveryExtension({ bodyType: "json", inputSchema: leadCheckInputSchema, input: leadCheckInput, output: leadCheckOutput }) },
 };
 
 // /exa/search + alias /web/search — Exa neural web search resale, GET (?query=)
@@ -7584,6 +7743,9 @@ const routes = {
   // POST twin — same handler/price, body-style discovery declare (see the
   // config definitions above the routes object).
   "POST /email/verify": emailVerifyPostRouteConfig,
+  "GET /lead/check": leadCheckRouteConfig,
+  // POST twin — same handler/price, body-style discovery declare.
+  "POST /lead/check": leadCheckPostRouteConfig,
   "GET /og-scraper/extract": {
     accepts: paidAccepts(pricing.ogScraper),
     description:
@@ -8158,6 +8320,9 @@ const routes = {
   // POST twin of /web/fetch — same price/handler, body-style discovery declare
   // (see the config definitions above the routes object).
   "POST /web/fetch": webFetchPostRouteConfig,
+  "GET /web/monitor": webMonitorRouteConfig,
+  "POST /web/monitor": webMonitorPostRouteConfig,
+  "GET /domain/watch": domainWatchRouteConfig,
   "GET /exa/search": exaSearchRouteConfig,
   "POST /exa/search": exaSearchPostRouteConfig,
   // Brand alias of /exa/search — same handler/price, own description so agents
@@ -9607,4 +9772,4 @@ applyServiceMetadata(routes);
 export { routes };
 
 /** Every route router, in NetIntel's declaration order. */
-export const routers = [dnsRouter, sslRouter, sslCertQuickRouter, subnetRouter, redirectRouter, securityHeadersRouter, emailAuthRouter, cloudFingerprintRouter, schemaParseRouter, classifyRouter, messagesRouter, aiImageAssetsRouter, openaiGpt4oRouter, openaiGpt41Router, openaiGpt41MiniRouter, openaiGpt4oMiniRouter, openaiGpt41NanoRouter, openaiGpt55Router, openaiGpt54Router, openaiGpt54MiniRouter, openaiGpt54NanoRouter, openaiGpt51Router, openaiGpt5NanoRouter, v1OpenAiCompatRouter, v1EmbeddingsRouter, embeddingsLocalRouter, semanticRankRouter, openaiGpt52Router, openaiGpt56SolRouter, openaiGpt56TerraRouter, openaiGpt56LunaRouter, contentModerateRouter, entityExtractRouter, extractAddressRouter, extractContactRouter, extractInvoiceRouter, pdfParseRouter, extractResumeRouter, extractTableRouter, markdownCleanRouter, normalizeJsonRouter, textToJsonRouter, sentimentRouter, textSummarizeRouter, textChunkRouter, textStatsRouter, translateLongRouter, translateShortRouter, translateStructuredRouter, translateBatchRouter, asnLookupRouter, whoisRdapRouter, certTransparencyRouter, dnsPropagationRouter, dnssecRouter, ipBlacklistRouter, techFingerprintRouter, breachCheckRouter, domainAvailabilityRouter, emailIntelRouter, emailVerifyRouter, ogScraperRouter, pageExtractRouter, webExtractRouter, webFetchRouter, exaSearchRouter, exaContentsRouter, exaAnswerRouter, phoneIntelRouter, robotsTxtRouter, rssParserRouter, usernameCheckRouter, waybackRouter, ipReputationRouter, cronParserRouter, currencyExchangeRouter, cryptoMarketRouter, gasPriceRouter, cryptoPriceRouter, cryptoOhlcRouter, currencyBatchRouter, currencyHistoryRouter, tokenInfoRouter, walletBalanceRouter, walletIntelRouter, ibanValidateRouter, marketSnapshotRouter, convertRouter, moneyParseRouter, jsonRepairRouter, schemaValidateRouter, schemaMapRouter, calendarIcsRouter, eventClassifyRouter, eventExtractRouter, githubIntelRouter, holidaysRouter, ipGeoRouter, weatherCurrentRouter, weatherForecastRouter, predictionMarketsRouter, predictionMarketRouter, jwtInspectorRouter, langDetectRouter, npmIntelRouter, sitemapParserRouter, urlSafetyRouter, bulkDomainRouter, domainAgeRouter, domainAppraiseRouter, domainReportRouter, ipRiskRouter, nameGenRouter, tldPriceRouter, typosquatRouter, domainDueDiligenceRouter, domainReportFullRouter, emailReportFullRouter, ipReportFullRouter, urlSafetyFullRouter, domainVendorRiskRouter, domainVetRouter];
+export const routers = [dnsRouter, sslRouter, sslCertQuickRouter, subnetRouter, redirectRouter, securityHeadersRouter, emailAuthRouter, cloudFingerprintRouter, schemaParseRouter, classifyRouter, messagesRouter, aiImageAssetsRouter, openaiGpt4oRouter, openaiGpt41Router, openaiGpt41MiniRouter, openaiGpt4oMiniRouter, openaiGpt41NanoRouter, openaiGpt55Router, openaiGpt54Router, openaiGpt54MiniRouter, openaiGpt54NanoRouter, openaiGpt51Router, openaiGpt5NanoRouter, v1OpenAiCompatRouter, v1EmbeddingsRouter, embeddingsLocalRouter, semanticRankRouter, openaiGpt52Router, openaiGpt56SolRouter, openaiGpt56TerraRouter, openaiGpt56LunaRouter, contentModerateRouter, entityExtractRouter, extractAddressRouter, extractContactRouter, extractInvoiceRouter, pdfParseRouter, extractResumeRouter, extractTableRouter, markdownCleanRouter, normalizeJsonRouter, textToJsonRouter, sentimentRouter, textSummarizeRouter, textChunkRouter, textStatsRouter, translateLongRouter, translateShortRouter, translateStructuredRouter, translateBatchRouter, asnLookupRouter, whoisRdapRouter, certTransparencyRouter, dnsPropagationRouter, dnssecRouter, ipBlacklistRouter, techFingerprintRouter, breachCheckRouter, domainAvailabilityRouter, emailIntelRouter, emailVerifyRouter, leadCheckRouter, ogScraperRouter, pageExtractRouter, webExtractRouter, webFetchRouter, webMonitorRouter, domainWatchRouter, exaSearchRouter, exaContentsRouter, exaAnswerRouter, phoneIntelRouter, robotsTxtRouter, rssParserRouter, usernameCheckRouter, waybackRouter, ipReputationRouter, cronParserRouter, currencyExchangeRouter, cryptoMarketRouter, gasPriceRouter, cryptoPriceRouter, cryptoOhlcRouter, currencyBatchRouter, currencyHistoryRouter, tokenInfoRouter, walletBalanceRouter, walletIntelRouter, ibanValidateRouter, marketSnapshotRouter, convertRouter, moneyParseRouter, jsonRepairRouter, schemaValidateRouter, schemaMapRouter, calendarIcsRouter, eventClassifyRouter, eventExtractRouter, githubIntelRouter, holidaysRouter, ipGeoRouter, weatherCurrentRouter, weatherForecastRouter, predictionMarketsRouter, predictionMarketRouter, jwtInspectorRouter, langDetectRouter, npmIntelRouter, sitemapParserRouter, urlSafetyRouter, bulkDomainRouter, domainAgeRouter, domainAppraiseRouter, domainReportRouter, ipRiskRouter, nameGenRouter, tldPriceRouter, typosquatRouter, domainDueDiligenceRouter, domainReportFullRouter, emailReportFullRouter, ipReportFullRouter, urlSafetyFullRouter, domainVendorRiskRouter, domainVetRouter];
