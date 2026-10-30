@@ -30,6 +30,8 @@ import type { Request, Response, NextFunction } from "express";
 import type { PaidCallEvent, PaidCallStore } from "./paid-call-store.js";
 import { computeLlmCost, type LlmUsage } from "./llm-cost.js";
 import { deriveErrorDetail, type ErrorDetail } from "./error-detail.js";
+import { paymentHeaderValue } from "./payment-headers.js";
+import { getSenderFromTransaction, isValidAlgorandAddress } from "@x402-avm/avm";
 
 function safeDecodeBase64Json(value: unknown): any | null {
   if (typeof value !== "string" || value.length === 0) return null;
@@ -61,22 +63,33 @@ export function buildPriceLookup(
 }
 
 /**
- * AVM shim for NetIntel's EVM-only helper of the same name.
+ * AVM version of NetIntel's helper of the same name: the payer address, read
+ * from the request's payment header while the handler runs.
  *
- * On Base, the payer address is read out of the request's X-PAYMENT header
- * (a signed EIP-3009 authorization whose `from` field is plain JSON). On
- * Algorand the payload is an OPAQUE MSGPACK transaction group, so the payer
- * simply is not recoverable from the request — it is only known after
- * settlement, from the PAYMENT-RESPONSE header (see readSettlement below).
+ * On Base the header carries a JSON EIP-3009 authorization with a `from` field.
+ * On Algorand it carries `payload.paymentGroup` — base64 msgpack transactions —
+ * and `payload.paymentIndex`, the client-signed USDC transfer; its sender is
+ * the payer. The x402 middleware has already verified the payment with the
+ * facilitator before any handler runs, so this is the paying wallet.
  *
- * This exists so src/routes/ai-image-assets.ts stays a verbatim copy. It always
- * returns null, which means the WALLET_DENYLIST abuse control in
- * src/utils/abuse-controls.ts is INERT on Algorand: isWalletDenied(null) can
- * never match. That is a real gap, not a silent one — do not rely on
- * WALLET_DENYLIST for abuse prevention on this service.
+ * Synced code depends on it: the watch endpoints (/web/monitor, /domain/watch)
+ * key each caller's "since my last check" state by payer, ai-image-assets and
+ * WALLET_DENYLIST use it for abuse limits, and the miss-log records it.
+ * Returns null when there is no payment header or it cannot be decoded; it must
+ * never throw.
  */
-export function extractPayerFromRequest(_req: Request): string | null {
-  return null;
+export function extractPayerFromRequest(req: Request): string | null {
+  try {
+    const decoded = safeDecodeBase64Json(paymentHeaderValue(req));
+    const payload = decoded?.payload ?? decoded;
+    const group = payload?.paymentGroup;
+    const index = payload?.paymentIndex;
+    if (!Array.isArray(group) || typeof index !== "number" || typeof group[index] !== "string") return null;
+    const sender = getSenderFromTransaction(Buffer.from(group[index], "base64"), true);
+    return isValidAlgorandAddress(sender) ? sender : null;
+  } catch {
+    return null;
+  }
 }
 
 interface SettlementInfo {
@@ -337,7 +350,7 @@ export function buildFailureEvent(
     endpoint: req.path,
     method: req.method,
     price_usdc: priceLookup.get(`${req.method} ${req.path}`) ?? "",
-    payer_wallet: settle?.payer ?? "",
+    payer_wallet: settle?.payer ?? extractPayerFromRequest(req) ?? "",
     payer_ip: req.ip ?? "",
     client_ua: req.header("user-agent") ?? "",
     status_code: res.statusCode,
