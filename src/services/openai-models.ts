@@ -27,7 +27,6 @@ export const OPENAI_MODELS: OpenAiRouterConfig[] = [
   { path: "/openai/gpt-4-1-mini",  modelId: "gpt-4.1-mini",  inCapChars: 12000, outCapTokens: 1024, reasoning: false, price: pricing.openaiGpt41Mini },
   { path: "/openai/gpt-5-4-nano",  modelId: "gpt-5.4-nano",  inCapChars: 24000, outCapTokens: 1024, reasoning: true,  price: pricing.openaiGpt54Nano },
   { path: "/openai/gpt-4o-mini",   modelId: "gpt-4o-mini",   inCapChars: 40000, outCapTokens: 1024, reasoning: false, price: pricing.openaiGpt4oMini },
-  { path: "/openai/gpt-4-1-nano",  modelId: "gpt-4.1-nano",  inCapChars: 24000, outCapTokens: 1024, reasoning: false, price: pricing.openaiGpt41Nano },
   { path: "/openai/gpt-5-nano",    modelId: "gpt-5-nano",    inCapChars: 24000, outCapTokens: 1024, reasoning: true,  price: pricing.openaiGpt5Nano },
 ];
 

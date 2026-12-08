@@ -1,9 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { validateUrl, ValidationError } from "../utils/validators.js";
 import { describeFetchFailure } from "../utils/fetch-failure.js";
-import { safeFetch, FetchProblem } from "../utils/safe-fetch.js";
+import { FetchProblem } from "../utils/safe-fetch.js";
 import { assessSource } from "../utils/source-usability.js";
 import { timeouts } from "../config.js";
+import { callerKeyFor, pacedFetch, rateLimitedBody, type PacedFetchOutcome } from "../utils/source-pacing.js";
 // pdf-parse ships no type declarations, and its package entrypoint (index.js)
 // runs debug code on import that reads a bundled test PDF off disk — which
 // throws under ESM where `module.parent` is undefined. Import the library
@@ -29,25 +30,6 @@ const INPUT_READ_CAP = 5 * 1024 * 1024;
 // Truncate-and-flag, never reject — truncated prose is still useful.
 const OUTPUT_BYTE_CAP = 1024 * 1024; // 1,048,576 bytes
 const MAX_REDIRECTS = 3;
-
-// --- Fetch (shared hop-checked fetcher: caps redirects + SSRF-checks each one) ---
-
-interface FetchResult {
-  status: number;
-  finalUrl: string;
-  contentType: string;
-  bytes: Buffer;
-}
-
-async function fetchPage(start: URL): Promise<FetchResult> {
-  const r = await safeFetch(start, {
-    headers: { "User-Agent": "Mozilla/5.0 (compatible; NetIntel/1.0)" },
-    timeoutMs: timeouts.webExtract,
-    maxRedirects: MAX_REDIRECTS,
-    maxBytes: INPUT_READ_CAP,
-  });
-  return { status: r.status, finalUrl: r.finalUrl, contentType: r.contentType, bytes: r.bytes };
-}
 
 // --- HTML helpers (extends the page-extract approach, but emits Markdown) ---
 
@@ -364,9 +346,17 @@ webExtractRouter.get("/web/extract", async (req: Request, res: Response) => {
 
     const parsed = validateUrl(rawUrl);
 
-    let page: FetchResult;
+    // Cache, pacing and egress failover for per-IP rate-limited sources.
+    let outcome: PacedFetchOutcome;
     try {
-      page = await fetchPage(parsed);
+      outcome = await pacedFetch(parsed, {
+        caller: callerKeyFor(req),
+        headers: { "User-Agent": "Mozilla/5.0 (compatible; NetIntel/1.0)" },
+        timeoutMs: timeouts.webExtract,
+        maxRedirects: MAX_REDIRECTS,
+        maxBytes: INPUT_READ_CAP,
+        cache: true,
+      });
     } catch (err) {
       if (err instanceof ValidationError) throw err; // SSRF / resolution → 400 below
       if (err instanceof FetchProblem) {
@@ -390,6 +380,12 @@ webExtractRouter.get("/web/extract", async (req: Request, res: Response) => {
       res.status(502).json({ ...failure, url: parsed.href });
       return;
     }
+    if (outcome.kind === "rate_limited") {
+      res.set("Retry-After", String(outcome.retryAfterSeconds));
+      res.status(429).json(rateLimitedBody(outcome, parsed.href));
+      return;
+    }
+    const page = outcome;
 
     const ct = page.contentType.toLowerCase();
     const looksPdf =

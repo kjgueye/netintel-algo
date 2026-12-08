@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import net from "node:net";
-import { isDnsblListing, queryDns } from "../utils/dns-resolvers.js";
+import { isDnsblListing, queryDnsChecked, DnsUnavailableError, sendDnsUnavailable } from "../utils/dns-resolvers.js";
 import { ValidationError } from "../utils/validators.js";
 import { pickRequestParam, IP_ALIASES } from "../utils/field-aliases.js";
 
@@ -88,13 +88,23 @@ export async function runIpBlacklist(ip: string): Promise<IpBlacklistResult> {
   const results = await Promise.allSettled(
     DNSBLS.map(async (dnsbl) => {
       const query = `${reversed}.${dnsbl.host}`;
-      const answers = await queryDns(query, "A");
+      const lookup = await queryDnsChecked(query, "A");
+      // No reply is "not checked", never "not listed" — reject so it is counted
+      // as a failed lookup below.
+      if (lookup.failed) throw new Error(`no DNS reply for ${dnsbl.host}`);
+      const answers = lookup.answers;
       // isDnsblListing filters Spamhaus in-band refusal codes (127.255.255.x)
       // — from Railway egress those otherwise read as false "listed" verdicts.
       const listed = answers.some(isDnsblListing);
       return { ...dnsbl, listed };
     })
   );
+
+  // Every zone unanswered = no verdict at all. Before 2026-11-13 this returned
+  // "clean, score 100" — a charged false negative for any IP during the outage.
+  if (results.every((r) => r.status === "rejected")) {
+    throw new DnsUnavailableError("IP blacklist check");
+  }
 
   const blacklists: { name: string; listed: boolean; description: string }[] = [];
   const findings: { rule: string; deduction: number; detail: string }[] = [];
@@ -187,6 +197,10 @@ ipBlacklistRouter.get("/ip-blacklist/check", async (req: Request, res: Response)
   } catch (err) {
     if (err instanceof ValidationError) {
       res.status(400).json({ error: err.message });
+      return;
+    }
+    if (err instanceof DnsUnavailableError) {
+      sendDnsUnavailable(res, err);
       return;
     }
     console.error("ip-blacklist error:", err);

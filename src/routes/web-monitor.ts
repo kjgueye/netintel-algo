@@ -4,9 +4,10 @@ import { validateUrl, ValidationError } from "../utils/validators.js";
 import { describeFetchFailure } from "../utils/fetch-failure.js";
 import { pickField, pickRequestParam } from "../utils/field-aliases.js";
 import { timeouts } from "../config.js";
-import { safeFetch, FetchProblem, isTimeoutError, type SafeFetchResult } from "../utils/safe-fetch.js";
+import { FetchProblem, isTimeoutError } from "../utils/safe-fetch.js";
 import { isBotChallenge } from "../utils/source-usability.js";
 import { htmlToMarkdown } from "./web-extract.js";
+import { callerKeyFor, pacedFetch, pacingFindings, rateLimitedBody, type PacedFetchOk } from "../utils/source-pacing.js";
 import {
   WATCH_LIMITS,
   createWatchStore,
@@ -375,14 +376,29 @@ async function handleWebMonitor(req: Request, res: Response): Promise<void> {
       if (typeof previous.meta.last_modified === "string") headers["If-Modified-Since"] = previous.meta.last_modified;
     }
 
-    let result: SafeFetchResult;
+    // Pacing and egress failover for per-IP rate-limited sources. No body cache:
+    // a monitor must see the live page, and conditional GET already saves the bytes.
+    let result: PacedFetchOk;
     try {
-      result = await safeFetch(parsed, {
+      const outcome = await pacedFetch(parsed, {
+        caller: callerKeyFor(req),
         headers,
         timeoutMs: timeouts.webMonitor,
         maxRedirects: MAX_REDIRECTS,
         maxBytes: MAX_BYTES,
+        cache: false,
       });
+      if (outcome.kind === "rate_limited") {
+        // Not a page change and not an answer: the stored snapshot stays as it is.
+        res.set("Retry-After", String(outcome.retryAfterSeconds));
+        res.status(429).json({
+          ...rateLimitedBody(outcome, target, "Your stored baseline is unchanged."),
+          last_known: lastKnown(existing),
+        });
+        return;
+      }
+      result = outcome;
+      findings.push(...pacingFindings(outcome));
     } catch (err) {
       const lk = lastKnown(existing);
       if (err instanceof ValidationError) {

@@ -30,6 +30,7 @@ export const MODEL_RATES: Record<string, ModelRate> = {
   "gpt-4o-mini": { inputPerMTok: 0.15, outputPerMTok: 0.6 },
   "gpt-4.1": { inputPerMTok: 2.0, outputPerMTok: 8.0 },
   "gpt-4.1-mini": { inputPerMTok: 0.4, outputPerMTok: 1.6 },
+  // Route retired 2026-11-13 (OpenAI deprecated the model); rate kept so historical rows still price.
   "gpt-4.1-nano": { inputPerMTok: 0.1, outputPerMTok: 0.4 },
   // gpt-5.5 — reasoning-family model, uses max_completion_tokens and rejects
   // sampling params. Rates per the OpenAI dashboard; the $0.65 flat price on
@@ -83,6 +84,11 @@ export const MODEL_RATES: Record<string, ModelRate> = {
   // only the Claude metadata call (~$0.002), overstating margin ~99% vs the
   // real ~65-70%.
   "gpt-image-1": { inputPerMTok: 5.0, outputPerMTok: 40.0 },
+  // gpt-image-2.6-flare — the /ai-image/generate default since 2026-12-07
+  // (gpt-image-1 was shut down 2026-10-23). Text input $5/MTok, image output
+  // $30/MTok (developers.openai.com/api/docs/pricing, read 2026-12-07); a
+  // medium 1024x1024 image measured 1,449 output tokens ≈ $0.044.
+  "gpt-image-2.6-flare": { inputPerMTok: 5.0, outputPerMTok: 30.0 },
 };
 
 /** Per-call token usage recorded by a handler on res.locals.llmUsage. */

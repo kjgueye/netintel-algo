@@ -41,6 +41,23 @@ interface Finding {
   detail: string;
 }
 
+/**
+ * A chat-completion body (`messages`, no `input`) sent to the embeddings path.
+ * Seen 2026-11: an autonomous agent posted its 9 KB chat prompt here every
+ * ~97 s for days; "input is required" never told it it was at the wrong door.
+ * Name the endpoint it wanted instead. Only `messages` counts: `prompt` is a
+ * legitimate embeddings field elsewhere (Ollama), so it is not treated as chat.
+ */
+export const CHAT_BODY_ERROR =
+  "This is an EMBEDDINGS endpoint: it turns text into 384-dim vectors and never writes a reply. " +
+  "Your body has `messages`, which is a chat-completion request. For chat, POST it to " +
+  "/v1/chat/completions on this host (OpenAI-compatible, pay-per-call; choose a model from GET /v1/models). " +
+  `To embed text here, send ${EXAMPLE_BODY}. You were not charged.`;
+
+function isChatShapedBody(body: Record<string, unknown>): boolean {
+  return Array.isArray(body.messages) && pickField(body, INPUT_KEYS) === undefined;
+}
+
 /** Normalize `input` to a validated array of non-empty strings. */
 function validateInput(raw: unknown): string[] {
   if (raw === undefined || raw === null) {
@@ -163,6 +180,16 @@ embeddingsLocalRouter.post("/embeddings", async (req: Request, res: Response) =>
       req.body && typeof req.body === "object" && !Array.isArray(req.body)
         ? (req.body as Record<string, unknown>)
         : {};
+
+    if (isChatShapedBody(body)) {
+      res.status(400).json({
+        error: CHAT_BODY_ERROR,
+        code: "WRONG_ENDPOINT",
+        chat_endpoint: "/v1/chat/completions",
+        models: "/v1/models",
+      });
+      return;
+    }
 
     const findings: Finding[] = [];
     noteIgnoredModel(body.model, findings);

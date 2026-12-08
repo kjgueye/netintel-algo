@@ -146,7 +146,7 @@ const USE_CASE_ALIASES: Record<string, string> = {
 
 // --- Aspect ratios → provider size -----------------------------------------
 export type AspectRatio = "1:1" | "16:9" | "9:16";
-// Provider sizes are gpt-image-1's supported set (1024x1024, 1536x1024,
+// Provider sizes are the GPT Image standard set (1024x1024, 1536x1024,
 // 1024x1536). 16:9 / 9:16 are the closest landscape/portrait options.
 const SIZE_BY_ASPECT: Record<AspectRatio, string> = {
   "1:1": "1024x1024",
@@ -503,7 +503,7 @@ aiImageAssetsRouter.post("/ai-image/generate", async (req: Request, res: Respons
     // step-1 stash recorded: the image is the dominant cost (~$0.06-0.08 vs
     // ~$0.002) and was invisible to cost_usdc before — the first live call
     // (2026-08-08) logged a ~99% margin that was really ~65-70%. The image
-    // entry goes FIRST so meta.model reads gpt-image-1.
+    // entry goes FIRST so meta.model reads the image model.
     const claudeUsage = res.locals.llmUsage;
     if (result.usage && claudeUsage && !Array.isArray(claudeUsage)) {
       res.locals.llmUsage = [

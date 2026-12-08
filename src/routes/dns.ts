@@ -2,8 +2,11 @@ import { Router, type Request, type Response } from "express";
 import { dnsResolvers } from "../config.js";
 import {
   queryDns,
+  queryDnsChecked,
   resolveTxt,
   RECORD_TYPES,
+  DnsUnavailableError,
+  sendDnsUnavailable,
   type DnsAnswer,
 } from "../utils/dns-resolvers.js";
 import { validateDomain, ValidationError } from "../utils/validators.js";
@@ -142,17 +145,24 @@ export interface DnsLookupResult {
  */
 export async function runDnsLookup(domain: string): Promise<DnsLookupResult> {
   // Query all record types in parallel (resolveTxt for TXT to avoid UDP truncation)
-    const [aAnswers, aaaaAnswers, mxAnswers, nsAnswers, txtRecords, soaAnswers, cnameAnswers, ptrAnswers] =
-      await Promise.all([
-        queryDns(domain, RECORD_TYPES.A),
-        queryDns(domain, RECORD_TYPES.AAAA),
-        queryDns(domain, RECORD_TYPES.MX),
-        queryDns(domain, RECORD_TYPES.NS),
-        resolveTxt(domain),
-        queryDns(domain, RECORD_TYPES.SOA),
-        queryDns(domain, RECORD_TYPES.CNAME),
-        queryDns(domain, RECORD_TYPES.PTR),
-      ]);
+    const [a, aaaa, mx, ns, txtRecords, soa_, cname, ptr] = await Promise.all([
+      queryDnsChecked(domain, RECORD_TYPES.A),
+      queryDnsChecked(domain, RECORD_TYPES.AAAA),
+      queryDnsChecked(domain, RECORD_TYPES.MX),
+      queryDnsChecked(domain, RECORD_TYPES.NS),
+      resolveTxt(domain),
+      queryDnsChecked(domain, RECORD_TYPES.SOA),
+      queryDnsChecked(domain, RECORD_TYPES.CNAME),
+      queryDnsChecked(domain, RECORD_TYPES.PTR),
+    ]);
+    // No reply to ANY record query = we could not ask, not "no records". Selling
+    // an empty answer then is selling a false one (2026-11 UDP outage) — throw so
+    // the route answers 503 and the payment is not settled.
+    if ([a, aaaa, mx, ns, soa_, cname, ptr].every((r) => r.failed)) {
+      throw new DnsUnavailableError("DNS lookup");
+    }
+    const [aAnswers, aaaaAnswers, mxAnswers, nsAnswers, soaAnswers, cnameAnswers, ptrAnswers] =
+      [a, aaaa, mx, ns, soa_, cname, ptr].map((r) => r.answers);
 
     const aRecords = aAnswers.map((a) => a.address!).filter(Boolean);
     const aaaaRecords = aaaaAnswers.map((a) => a.address!).filter(Boolean);
@@ -236,6 +246,10 @@ dnsRouter.get("/dns/lookup", async (req: Request, res: Response) => {
   } catch (err) {
     if (err instanceof ValidationError) {
       res.status(400).json({ error: err.message });
+      return;
+    }
+    if (err instanceof DnsUnavailableError) {
+      sendDnsUnavailable(res, err);
       return;
     }
     console.error("DNS lookup error:", err);

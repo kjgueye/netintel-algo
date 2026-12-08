@@ -1,4 +1,5 @@
 import DNS from "dns2";
+import dgram from "node:dgram";
 import dns from "node:dns/promises";
 import { timeouts } from "../config.js";
 
@@ -105,22 +106,218 @@ export const RECORD_TYPES = {
   AAAA: "AAAA",
 } as const;
 
+/* ---- Bounded UDP transport for dns2 ----------------------------------------
+   dns2 2.1.0 IGNORES its `timeout` option: query() builds the UDP client without
+   it, and client/udp.js has no timer. One lost reply packet left the promise —
+   and the socket — pending forever, so the paid request hung until Railway's
+   5-minute edge limit returned a 502 and nothing settled. Caught 2026-11-13 by
+   the Bazaar warm-up sweep: /dns/lookup, /ip-risk/score, /ip-blacklist/check and
+   /domain-report/analyze each hung 300 s (logged as 499, never reached our
+   failure log, so invisible on the dashboard).
+
+   This replaces only the transport: every attempt has a deadline, the socket is
+   always closed, a reply with the wrong id is ignored (dns2 asserted on it, which
+   throws inside the socket's event handler) and a lost packet is retried once.
+   A healthy resolver answers in 5–20 ms, so UDP gets half of `timeouts.dns`
+   (2 × 750 ms) and the DoH fallback in queryDnsChecked() gets the full budget.
+
+   WHY UDP WENT SILENT (2026-11-13): Railway "Static Outbound IPs" (enabled
+   ~2026-11-05) dropped every UDP DNS reply. With them disabled, all ten public
+   resolvers answered in 4–19 ms from the same code. Hence the DoH fallback: a
+   transport can break silently, and the answer must not depend on one path. */
+const BOUNDED_UDP_ATTEMPTS = 2;
+const UDP_ATTEMPT_MS = Math.max(250, Math.floor(timeouts.dns / (2 * BOUNDED_UDP_ATTEMPTS)));
+
+export function boundedUdpQuery(
+  name: string,
+  type: string,
+  server: string,
+  port: number,
+  timeoutMs: number
+): Promise<{ answers?: DnsAnswer[] }> {
+  const Packet = DNS.Packet;
+  const query = new Packet();
+  query.header.id = Math.floor(Math.random() * 0x10000);
+  query.header.rd = 1;
+  query.questions.push({ name, class: Packet.CLASS.IN, type: Packet.TYPE[type] });
+  const socket = dgram.createSocket("udp4");
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const finish = (err: Error | null, res?: { answers?: DnsAnswer[] }) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try {
+        socket.close();
+      } catch {
+        /* already closed */
+      }
+      if (err) reject(err);
+      else resolve(res!);
+    };
+    const timer = setTimeout(
+      () => finish(new Error(`DNS ${type} ${name} @${server}: no reply within ${timeoutMs} ms`)),
+      timeoutMs
+    );
+    socket.on("message", (msg: Buffer) => {
+      let res: { header: { id: number }; answers?: DnsAnswer[] };
+      try {
+        res = Packet.parse(msg);
+      } catch {
+        return; // garbage — keep waiting; the deadline still bounds us
+      }
+      if (res.header.id !== query.header.id) return; // stray/late reply
+      finish(null, res);
+    });
+    socket.on("error", (e: Error) => finish(e));
+    socket.send(query.toBuffer(), port, server, (e) => {
+      if (e) finish(e);
+    });
+  });
+}
+
+async function boundedUdpResolve(name: string, type: string, server: string, port: number) {
+  let lastErr: unknown;
+  for (let i = 0; i < BOUNDED_UDP_ATTEMPTS; i++) {
+    try {
+      return await boundedUdpQuery(name, type, server, port, UDP_ATTEMPT_MS);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
+// dns2 picks its transport as DNS[resolverProtocol + "Client"]({ dns, port }).
+(DNS as unknown as Record<string, unknown>).BoundedUDPClient =
+  ({ dns: server = "8.8.8.8", port = 53 }: { dns?: string; port?: number } = {}) =>
+  (name: string, type = "A") =>
+    boundedUdpResolve(name, type, server, port);
+
+/* ---- DNS-over-HTTPS fallback (RFC 8484 wire format) ------------------------
+   Same dns2 Packet on both paths, so a DoH answer has exactly the shape a UDP
+   answer has and no caller changes. Only resolvers whose DoH endpoint was
+   verified to answer Node's fetch are mapped (2026-11-13): Quad9 answers HTTP 505
+   (it needs HTTP/2) and its body even parses into a garbage packet, so a DoH
+   reply is trusted only on 2xx + application/dns-message. Quad9, Comodo and
+   Verisign stay UDP-only. A PINNED resolver (propagation checks) never falls back
+   to a different operator — that would report another resolver's view as its. */
+const DOH_BY_RESOLVER: Record<string, string> = {
+  "8.8.8.8": "https://dns.google/dns-query",
+  "8.8.4.4": "https://8.8.4.4/dns-query",
+  "1.1.1.1": "https://1.1.1.1/dns-query",
+  "1.0.0.1": "https://1.0.0.1/dns-query",
+  "208.67.222.222": "https://doh.opendns.com/dns-query",
+  "208.67.220.220": "https://doh.opendns.com/dns-query",
+  "185.228.168.168": "https://doh.cleanbrowsing.org/doh/family-filter/",
+};
+/** Unpinned queries (no nameserver named): Google, then Cloudflare. */
+const DOH_DEFAULT_CHAIN = ["https://dns.google/dns-query", "https://1.1.1.1/dns-query"];
+
+interface ParsedDnsMessage {
+  header: { id: number; rcode?: number };
+  answers?: DnsAnswer[];
+}
+
+export async function dohWireQuery(
+  name: string,
+  type: string,
+  url: string,
+  timeoutMs: number
+): Promise<ParsedDnsMessage> {
+  const Packet = DNS.Packet;
+  const query = new Packet();
+  query.header.id = 0; // RFC 8484 §4.1: id 0 keeps responses cacheable
+  query.header.rd = 1;
+  query.questions.push({ name, class: Packet.CLASS.IN, type: Packet.TYPE[type] });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${url}?dns=${query.toBase64URL()}`, {
+      headers: { accept: "application/dns-message" },
+      signal: controller.signal,
+    });
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!res.ok || !contentType.includes("application/dns-message")) {
+      throw new Error(`DoH ${url}: HTTP ${res.status} ${contentType || "(no content-type)"}`);
+    }
+    // The timer stays armed through the body read, not just the headers.
+    return Packet.parse(Buffer.from(await res.arrayBuffer())) as ParsedDnsMessage;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface DnsLookup {
+  answers: DnsAnswer[];
+  /** True only when NO path got a reply (timeout / network / HTTP failure). An
+   *  NXDOMAIN or SERVFAIL is a reply about the name, so it is never `failed`. */
+  failed: boolean;
+  rcode?: number;
+  via?: "udp" | "doh";
+}
+
+/**
+ * One DNS question, UDP first (bounded) and DoH when UDP gets no reply. Use this
+ * when "no records" and "could not ask" must be told apart — they decide whether
+ * a paid answer is true. queryDns() below is the old contract ([] for both).
+ */
+export async function queryDnsChecked(
+  domain: string,
+  type: string,
+  nameserver?: string
+): Promise<DnsLookup> {
+  try {
+    const response = await new DNS({
+      nameServers: [nameserver || "8.8.8.8"],
+      resolverProtocol: "BoundedUDP",
+    }).resolve(domain, type);
+    return { answers: (response.answers || []) as DnsAnswer[], failed: false, rcode: response.header?.rcode, via: "udp" };
+  } catch {
+    // no UDP reply — try DoH
+  }
+  const chain = nameserver ? (DOH_BY_RESOLVER[nameserver] ? [DOH_BY_RESOLVER[nameserver]] : []) : DOH_DEFAULT_CHAIN;
+  for (const url of chain) {
+    try {
+      const msg = await dohWireQuery(domain, type, url, timeouts.dns);
+      return { answers: msg.answers || [], failed: false, rcode: msg.header?.rcode, via: "doh" };
+    } catch {
+      // next DoH endpoint
+    }
+  }
+  return { answers: [], failed: true };
+}
+
 export async function queryDns(
   domain: string,
   type: string,
   nameserver?: string
 ): Promise<DnsAnswer[]> {
-  const dnsClient = new DNS({
-    nameServers: [nameserver || "8.8.8.8"],
-    timeout: timeouts.dns,
-  });
+  return (await queryDnsChecked(domain, type, nameserver)).answers;
+}
 
-  try {
-    const response = await dnsClient.resolve(domain, type);
-    return (response.answers || []) as DnsAnswer[];
-  } catch {
-    return [];
+/**
+ * Every lookup a DNS-backed answer depends on got no reply. Routes turn this into
+ * a 503 so the x402 payment is NOT settled: during the 2026-11 outage the routes
+ * that caught the failure themselves charged for "propagation 0%", "clean on all
+ * 15 blacklists" and "domain does not resolve" — all false.
+ */
+export class DnsUnavailableError extends Error {
+  readonly status = 503;
+  readonly retryAfterSeconds = 30;
+  constructor(what: string) {
+    super(`${what}: every DNS lookup failed — our resolvers were unreachable, so there is no answer to give. You were not charged; retry in about 30 seconds.`);
+    this.name = "DnsUnavailableError";
   }
+}
+
+/** The 503 body for a DnsUnavailableError (sets Retry-After). */
+export function sendDnsUnavailable(
+  res: { set: (k: string, v: string) => unknown; status: (n: number) => { json: (b: unknown) => unknown } },
+  err: DnsUnavailableError
+): void {
+  res.set("Retry-After", String(err.retryAfterSeconds));
+  res.status(503).json({ error: err.message, error_code: "DNS_UNAVAILABLE", retry_after_seconds: err.retryAfterSeconds });
 }
 
 /* ---- Registration-oriented NS presence --------------------------------------
@@ -147,8 +344,11 @@ export async function nsPresence(
   domain: string,
   timeoutMs?: number
 ): Promise<NsPresence> {
+  // Half the budget for UDP (c-ares), the rest for the DoH fallback — a healthy
+  // UDP answer takes milliseconds, so the split only matters when UDP is dead.
+  const budget = timeoutMs ?? timeouts.dns;
   const resolver = new dns.Resolver({
-    timeout: timeoutMs ?? timeouts.dns,
+    timeout: Math.max(250, Math.ceil(budget / 2)),
     tries: 1,
   });
   resolver.setServers(["8.8.8.8"]);
@@ -160,8 +360,17 @@ export async function nsPresence(
     if (code === "ENOTFOUND") return "available"; // NXDOMAIN
     if (code === "ENODATA") return "registered"; // name exists, no NS records
     if (code === "ESERVFAIL") return "servfail";
-    return "unknown";
   }
+  // No UDP verdict (timeout / refused / network) — ask over DoH; same rcodes.
+  try {
+    const msg = await dohWireQuery(domain, "NS", DOH_DEFAULT_CHAIN[0], Math.max(250, Math.floor(budget / 2)));
+    if (msg.header?.rcode === 0) return "registered"; // NOERROR, with or without NS
+    if (msg.header?.rcode === 3) return "available"; // NXDOMAIN
+    if (msg.header?.rcode === 2) return "servfail";
+  } catch {
+    // DoH failed too
+  }
+  return "unknown";
 }
 
 /**

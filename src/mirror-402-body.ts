@@ -46,18 +46,52 @@ export function settlementRevertText(need: string): string {
   );
 }
 
+// Solana's version of the same dead end. The x402 SVM "exact" transaction is
+// [setComputeUnitLimit, setComputeUnitPrice, transferChecked]; when the payer's
+// USDC token account can't cover the amount, simulation fails on that transfer
+// with SPL Token error 1 (InsufficientFunds) and the facilitator reports e.g.
+// "invalid_exact_svm_payload_transaction_simulation_failed: simulation failed:
+// transaction would fail on-chain: map[InstructionError:[2 map[Custom:1]]]".
+// Seen 2026-11: an agent with an empty Solana wallet got that string ~3,600
+// times a day for days and kept retrying. Custom:1 on the token transfer means
+// exactly one thing; say it plainly.
+export const SVM_INSUFFICIENT_FUNDS_RE = /InstructionError:\s*\[\s*\d+\s+map\[Custom:1\]\s*\]/;
+
+/** The one wording for "your Solana USDC account can't cover this payment". */
+export function svmInsufficientFundsText(need: string): string {
+  return (
+    "solana_insufficient_usdc: your Solana payment transaction failed simulation with SPL Token error 1 " +
+    "(insufficient token balance): the payer's USDC token account cannot cover this payment, so nothing was sent " +
+    `and you were NOT charged. This endpoint needs ${need} on Solana mainnet (mint EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v). ` +
+    "Fund the payer wallet's USDC account, then sign a fresh payment. Retrying without funding it will keep failing."
+  );
+}
+
 /** The one wording for a transient settlement failure (retrying IS the fix). */
 export const SETTLEMENT_FAILED_TEXT =
   "settlement_failed: the payment could not be settled on-chain and you were NOT charged. " +
   "This is usually transient (e.g. several payments from one wallet landing in the same instant) — " +
   "the service is operating normally; retry with a freshly signed payment.";
 
+/** True when a facilitator error string is one this module rewrites. */
+export function isClarifiablePaymentError(err: string): boolean {
+  return SETTLEMENT_REVERT_RE.test(err) || SVM_INSUFFICIENT_FUNDS_RE.test(err);
+}
+
 function clarifySettlementRevert(body: Record<string, unknown>): Record<string, unknown> {
   const err = typeof body.error === "string" ? body.error : "";
-  if (!SETTLEMENT_REVERT_RE.test(err)) return body;
   // Quote the exact USDC this endpoint needs, from the envelope's own accepts[]
   // (atomic micro-USDC, 6 decimals) so the payer can compare against a balance.
   const accepts = Array.isArray(body.accepts) ? (body.accepts as Array<Record<string, unknown>>) : [];
+  if (SVM_INSUFFICIENT_FUNDS_RE.test(err)) {
+    const svm = accepts.find((a) => typeof a?.network === "string" && a.network.startsWith("solana:"));
+    return {
+      ...body,
+      error: svmInsufficientFundsText(formatNeededUsdc((svm ?? accepts[0])?.amount)),
+      facilitator_error: err,
+    };
+  }
+  if (!SETTLEMENT_REVERT_RE.test(err)) return body;
   return {
     ...body,
     error: settlementRevertText(formatNeededUsdc(accepts[0]?.amount)),
@@ -85,7 +119,7 @@ export function mirror402Body(_req: Request, res: Response, next: NextFunction):
       if (typeof body === "object" && body !== null && !Array.isArray(body)) {
         return clarifySettlementRevert(body as Record<string, unknown>);
       }
-      if (typeof body === "string" && SETTLEMENT_REVERT_RE.test(body)) {
+      if (typeof body === "string" && isClarifiablePaymentError(body)) {
         try {
           const parsed = JSON.parse(body);
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {

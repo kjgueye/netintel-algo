@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import net from "node:net";
-import { isDnsblListing, queryDns } from "../utils/dns-resolvers.js";
+import { isDnsblListing, queryDnsChecked } from "../utils/dns-resolvers.js";
 import { checkSsrf, ValidationError } from "../utils/validators.js";
 import { pickRequestParam, IP_ALIASES } from "../utils/field-aliases.js";
 import { timeouts } from "../config.js";
@@ -150,13 +150,21 @@ async function runBlacklist(ip: string, isIpv4: boolean): Promise<BlacklistResul
   const reversed = reverseIp(ip);
   const results = await Promise.allSettled(
     DNSBLS.map(async (host) => {
-      const answers = await queryDns(`${reversed}.${host}`, "A");
+      const lookup = await queryDnsChecked(`${reversed}.${host}`, "A");
+      if (lookup.failed) throw new Error(`no DNS reply for ${host}`);
+      const answers = lookup.answers;
       // isDnsblListing filters Spamhaus in-band refusal codes (127.255.255.x)
       // — from Railway egress those otherwise read as false "listed" verdicts.
       const listed = answers.some(isDnsblListing);
       return { host, listed };
     })
   );
+
+  // No zone answered → this signal is unavailable (lists_checked 0), not "listed
+  // nowhere" — the latter scored every IP clean during the 2026-11 UDP outage.
+  if (results.every((r) => r.status === "rejected")) {
+    return { available: false, listed_on: [] };
+  }
 
   const listed_on: string[] = [];
   for (const result of results) {

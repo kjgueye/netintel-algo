@@ -30,6 +30,9 @@ import { checkSsrf } from "./validators.js";
 /** The global fetch Response type (routes import express's `Response`, which shadows it). */
 export type FetchResponse = Awaited<ReturnType<typeof fetch>>;
 
+/** Performs one hop. Default: this process's own fetch; fetch-relay.ts supplies a second egress. */
+export type FetchTransport = (url: string, init: NonNullable<Parameters<typeof fetch>[1]>) => Promise<FetchResponse>;
+
 /** A fetch-stage failure that maps to a specific uncharged HTTP status. */
 export class FetchProblem extends Error {
   constructor(
@@ -57,6 +60,8 @@ export interface SafeFetchOptions {
   maxRedirects?: number;
   /** Max body bytes to read (default 5 MB). Ignored for HEAD. */
   maxBytes?: number;
+  /** Who performs each hop. checkSsrf still runs here first, on every hop. */
+  transport?: FetchTransport;
 }
 
 export interface SafeFetchResult {
@@ -152,7 +157,7 @@ export async function safeFetch(start: string | URL, opts: SafeFetchOptions): Pr
       // Throws ValidationError → the route's uncharged 4xx.
       await checkSsrf(current.hostname);
 
-      const resp = await fetch(current.href, {
+      const resp = await (opts.transport ?? fetch)(current.href, {
         method,
         headers: opts.headers,
         body,

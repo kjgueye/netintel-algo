@@ -3,7 +3,8 @@ import { validateUrl, ValidationError } from "../utils/validators.js";
 import { describeFetchFailure } from "../utils/fetch-failure.js";
 import { pickField, pickRequestParam } from "../utils/field-aliases.js";
 import { timeouts } from "../config.js";
-import { safeFetch, FetchProblem, type SafeFetchResult } from "../utils/safe-fetch.js";
+import { FetchProblem } from "../utils/safe-fetch.js";
+import { callerKeyFor, pacedFetch, pacingFindings, rateLimitedBody, type PacedFetchOutcome } from "../utils/source-pacing.js";
 
 export const webFetchRouter = Router();
 
@@ -193,13 +194,16 @@ async function handleWebFetch(req: Request, res: Response): Promise<void> {
     }
     const maxBytes = cap.maxBytes;
 
-    let result: SafeFetchResult;
+    // Cache, pacing and egress failover for per-IP rate-limited sources.
+    let outcome: PacedFetchOutcome;
     try {
-      result = await safeFetch(parsed, {
+      outcome = await pacedFetch(parsed, {
+        caller: callerKeyFor(req),
         headers: { "User-Agent": USER_AGENT, Accept: ACCEPT },
         timeoutMs: timeouts.webFetch,
         maxRedirects: MAX_REDIRECTS,
         maxBytes,
+        cache: true,
       });
     } catch (err) {
       if (err instanceof ValidationError) {
@@ -231,7 +235,15 @@ async function handleWebFetch(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    const { status, finalUrl, contentType: contentTypeHeader, bytes, truncated } = result;
+    // Out of budget on every egress: say exactly when to come back. The old
+    // dead-end "nothing usable to return" made agents quit.
+    if (outcome.kind === "rate_limited") {
+      res.set("Retry-After", String(outcome.retryAfterSeconds));
+      res.status(429).json(rateLimitedBody(outcome, parsed.href));
+      return;
+    }
+    findings.push(...pacingFindings(outcome));
+    const { status, finalUrl, contentType: contentTypeHeader, bytes, truncated } = outcome;
 
     // A 3xx the shared fetcher could not follow (no Location header) — nothing
     // to return. Kept as its own 502 so the message stays actionable.

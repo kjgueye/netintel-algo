@@ -54,6 +54,12 @@ const FILES = [
   // Pure helpers the paid-call logger needs for cost + failure-reason capture.
   { from: "llm-cost.ts", to: "llm-cost.ts" },
   { from: "error-detail.ts", to: "error-detail.ts" },
+  // Ambient types for dns2 (it ships none). utils/dns-resolvers.ts is synced, so
+  // its shim must be too: NetIntel's DNS fix (DoH fallback + bounded UDP, 9c81117)
+  // added DNS.Packet / resolverProtocol / header, and the stale copy here broke
+  // the typecheck at the 2026-12-07 sync. Runtime checked on this repo's dns2
+  // 2.4.0: same DNS[resolverProtocol + "Client"]({ dns, port }) dispatch as 2.1.0.
+  { from: "types/dns2.d.ts", to: "types/dns2.d.ts" },
 ];
 
 // Modules NetIntel's route table may import, mapped to what this repo provides.

@@ -4,7 +4,7 @@ import tls from "node:tls";
 import { timeouts } from "../config.js";
 import { rdapServerForTld } from "../utils/rdap-servers.js";
 import { checkSsrf, validateDomain, ValidationError } from "../utils/validators.js";
-import { isDnsblListing, nsPresence, queryDns, resolveTxt } from "../utils/dns-resolvers.js";
+import { isDnsblListing, nsPresence, queryDnsChecked, resolveTxt, DnsUnavailableError } from "../utils/dns-resolvers.js";
 import { classifySectionFailure, sectionFailure, type SectionFailure } from "../utils/section-failure.js";
 import { safeFetch } from "../utils/safe-fetch.js";
 
@@ -228,12 +228,15 @@ const DNS_EMPTY: DnsSection = {
 
 async function dnsCheck(domain: string): Promise<DnsSection> {
   try {
-    const [aAnswers, mxAnswers, nsAnswers, txtRecords] = await Promise.all([
-      queryDns(domain, "A"),
-      queryDns(domain, "MX"),
-      queryDns(domain, "NS"),
+    const [a, mx, ns, txtRecords] = await Promise.all([
+      queryDnsChecked(domain, "A"),
+      queryDnsChecked(domain, "MX"),
+      queryDnsChecked(domain, "NS"),
       resolveTxt(domain),
     ]);
+    // No reply at all → this section is unavailable, not "no records".
+    if (a.failed && mx.failed && ns.failed) throw new DnsUnavailableError("DNS section");
+    const [aAnswers, mxAnswers, nsAnswers] = [a.answers, mx.answers, ns.answers];
 
     return {
       available: true,
@@ -394,20 +397,23 @@ const BLACKLIST_EMPTY: BlacklistSection = {
 
 async function blacklistCheck(domain: string): Promise<BlacklistSection> {
   try {
-    const aAnswers = await queryDns(domain, "A");
-    const ip = aAnswers.map((a) => a.address!).filter(Boolean)[0];
+    const aLookup = await queryDnsChecked(domain, "A");
+    if (aLookup.failed) throw new DnsUnavailableError("blacklist section");
+    const ip = aLookup.answers.map((a) => a.address!).filter(Boolean)[0];
     if (!ip || !net.isIPv4(ip)) return unavailable(BLACKLIST_EMPTY, sectionFailure("dns_unresolvable", "no IPv4 A record to check against the blocklists"));
 
     const reversed = reverseIp(ip);
     const results = await Promise.allSettled(
       DNSBLS.map(async (host) => {
-        const answers = await queryDns(`${reversed}.${host}`, "A");
+        const lookup = await queryDnsChecked(`${reversed}.${host}`, "A");
+        if (lookup.failed) throw new Error(`no DNS reply for ${host}`); // not checked ≠ not listed
         // isDnsblListing filters Spamhaus in-band refusal codes (127.255.255.x)
         // — from Railway egress those otherwise read as false "listed" verdicts.
-        const listed = answers.some(isDnsblListing);
+        const listed = lookup.answers.some(isDnsblListing);
         return { host, listed };
       })
     );
+    if (results.every((r) => r.status === "rejected")) throw new DnsUnavailableError("blacklist section");
 
     const listedOn: string[] = [];
     for (const r of results) {
@@ -417,7 +423,7 @@ async function blacklistCheck(domain: string): Promise<BlacklistSection> {
     return {
       available: true,
       listed_count: listedOn.length,
-      lists_checked: DNSBLS.length,
+      lists_checked: results.filter((r) => r.status === "fulfilled").length,
       listed_on: listedOn,
     };
   } catch (err) {

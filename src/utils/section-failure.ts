@@ -46,7 +46,9 @@ export function classifySectionFailure(reason: unknown): SectionFailure {
   const msg = reason.message || reason.name || "error";
   const m = msg.toLowerCase();
 
-  if (reason.name === "TimeoutError" || reason.name === "AbortError" || code === "ETIMEDOUT" || /timed? ?out|deadline|timeout/.test(m)) {
+  // dns-resolvers.DnsUnavailableError: no resolver replied — a timeout on OUR side,
+  // never a verdict about the domain (that would be dns_unresolvable).
+  if (reason.name === "DnsUnavailableError" || reason.name === "TimeoutError" || reason.name === "AbortError" || code === "ETIMEDOUT" || /timed? ?out|deadline|timeout/.test(m)) {
     return sectionFailure("timeout", msg);
   }
   if (/no rdap server|no public rdap|unsupported tld|no whois server/.test(m)) {

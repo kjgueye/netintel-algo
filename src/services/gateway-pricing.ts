@@ -2,8 +2,10 @@ import { config } from "../config.js";
 import { atomicUsdc, paidAccepts, type HTTPRequestContext, type PaymentOption } from "../accepts.js";
 import {
   SETTLEMENT_REVERT_RE,
+  SVM_INSUFFICIENT_FUNDS_RE,
   SETTLEMENT_FAILED_TEXT,
   settlementRevertText,
+  svmInsufficientFundsText,
   formatNeededUsdc,
 } from "../mirror-402-body.js";
 import { OPENAI_MODELS, GATEWAY_PRICE, priceUsd } from "./openai-models.js";
@@ -271,11 +273,17 @@ export function gatewaySettlementFailedBody(
   const raw = failure.errorMessage || failure.errorReason || "";
   const price = gatewayPriceForBody(context.adapter.getBody?.());
   const reverted = SETTLEMENT_REVERT_RE.test(raw);
+  const svmBroke = SVM_INSUFFICIENT_FUNDS_RE.test(raw);
+  const need = formatNeededUsdc(atomicUsdc(price));
   return {
     contentType: "application/json",
     body: {
       x402Version: 2,
-      error: reverted ? settlementRevertText(formatNeededUsdc(atomicUsdc(price))) : SETTLEMENT_FAILED_TEXT,
+      error: svmBroke
+        ? svmInsufficientFundsText(need)
+        : reverted
+          ? settlementRevertText(need)
+          : SETTLEMENT_FAILED_TEXT,
       ...(raw ? { facilitator_error: raw } : {}),
       // Which model this attempt was priced for — a per-model gateway must say
       // WHICH quote failed, or a payer cannot tell what to fund.

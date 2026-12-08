@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import dns from "node:dns/promises";
 import tls from "node:tls";
-import { queryDns, RECORD_TYPES, type DnsAnswer } from "../utils/dns-resolvers.js";
+import { queryDnsChecked, RECORD_TYPES, DnsUnavailableError, sendDnsUnavailable, type DnsAnswer } from "../utils/dns-resolvers.js";
 import { validateDomain, checkSsrf, ValidationError } from "../utils/validators.js";
 import { safeFetch } from "../utils/safe-fetch.js";
 
@@ -419,17 +419,16 @@ export async function runCloudFingerprint(domain: string): Promise<CloudFingerpr
   await checkSsrf(domain);
 
   // --- Run DNS probes in parallel ---
-    const [aAnswers, cnameAnswers, nsAnswers, mxAnswers] = await Promise.allSettled([
-      queryDns(domain, RECORD_TYPES.A),
-      queryDns(domain, RECORD_TYPES.CNAME),
-      queryDns(domain, RECORD_TYPES.NS),
-      queryDns(domain, RECORD_TYPES.MX),
+    const lookups = await Promise.all([
+      queryDnsChecked(domain, RECORD_TYPES.A),
+      queryDnsChecked(domain, RECORD_TYPES.CNAME),
+      queryDnsChecked(domain, RECORD_TYPES.NS),
+      queryDnsChecked(domain, RECORD_TYPES.MX),
     ]);
-
-    const aRecords = aAnswers.status === "fulfilled" ? aAnswers.value : [];
-    const cnameRecords = cnameAnswers.status === "fulfilled" ? cnameAnswers.value : [];
-    const nsRecords = nsAnswers.status === "fulfilled" ? nsAnswers.value : [];
-    const mxRecords = mxAnswers.status === "fulfilled" ? mxAnswers.value : [];
+    // The fingerprint is read off these records; with no reply to any of them
+    // there is nothing to fingerprint, only our own outage — 503, not charged.
+    if (lookups.every((l) => l.failed)) throw new DnsUnavailableError("Cloud fingerprint");
+    const [aRecords, cnameRecords, nsRecords, mxRecords]: DnsAnswer[][] = lookups.map((l) => l.answers);
 
     const resolvedIps = aRecords.filter((a) => a.address).map((a) => a.address!);
     const cnameChain = cnameRecords.filter((c) => c.data).map((c) => c.data!);
@@ -621,6 +620,10 @@ cloudFingerprintRouter.get("/cloud-fingerprint/analyze", async (req: Request, re
   } catch (err) {
     if (err instanceof ValidationError) {
       res.status(400).json({ error: err.message });
+      return;
+    }
+    if (err instanceof DnsUnavailableError) {
+      sendDnsUnavailable(res, err);
       return;
     }
     console.error("Cloud fingerprint error:", err);

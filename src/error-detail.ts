@@ -32,6 +32,7 @@ const CODE_SOURCE: Record<string, ErrorSource> = {
   MISSING_FIELD: "validation",
   INPUT_TOO_LARGE: "validation",
   SCHEMA_TOO_LARGE: "validation",
+  WRONG_ENDPOINT: "validation",
   UNPROCESSABLE_OUTPUT: "upstream",
   TRUNCATED_OUTPUT: "upstream",
   INTERNAL_ERROR: "upstream",

@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { queryDns, type DnsAnswer } from "../utils/dns-resolvers.js";
+import { queryDnsChecked, DnsUnavailableError, sendDnsUnavailable, type DnsAnswer } from "../utils/dns-resolvers.js";
 import { validateDomain, ValidationError } from "../utils/validators.js";
 import { timeouts } from "../config.js";
 
@@ -82,8 +82,11 @@ dnsPropagationRouter.get("/dns-propagation/check", async (req: Request, res: Res
         const timeoutPromise = new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error("timeout")), timeout)
         );
-        const queryPromise = queryDns(domain, recordType, resolver.ip);
-        const answers = await Promise.race([queryPromise, timeoutPromise]);
+        const queryPromise = queryDnsChecked(domain, recordType, resolver.ip);
+        const lookup = await Promise.race([queryPromise, timeoutPromise]);
+        // No reply from this resolver is a timeout, not an empty "success".
+        if (lookup.failed) throw new Error("no reply");
+        const answers = lookup.answers;
         const elapsed = Date.now() - start;
         return { resolver, answers, elapsed };
       })
@@ -125,6 +128,12 @@ dnsPropagationRouter.get("/dns-propagation/check", async (req: Request, res: Res
         });
         intermediate.push({ records: [], status: "timeout" });
       }
+    }
+
+    // Not one resolver replied: we have no propagation data, only our own outage.
+    // On 2026-11-13 this sold "propagation 0%, consistent: false" for $0.03.
+    if (results.every((r) => r.status === "rejected")) {
+      throw new DnsUnavailableError("DNS propagation check");
     }
 
     const majorityValue = computeMajority(intermediate);
@@ -239,6 +248,10 @@ dnsPropagationRouter.get("/dns-propagation/check", async (req: Request, res: Res
   } catch (err) {
     if (err instanceof ValidationError) {
       res.status(400).json({ error: err.message });
+      return;
+    }
+    if (err instanceof DnsUnavailableError) {
+      sendDnsUnavailable(res, err);
       return;
     }
     console.error("dns-propagation error:", err);

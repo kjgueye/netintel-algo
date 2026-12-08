@@ -4,10 +4,9 @@
 // getImageProvider() — no change to src/routes/ai-image-assets.ts.
 //
 // Why OpenAI for v1: the project already calls third-party APIs over plain
-// fetch (no extra SDK to add), DALL·E 3 returns a hosted image URL plus a
-// model-`revised_prompt`, and it follows brand/style prompts well. The hosted
-// URL is convenient but EXPIRES (~60 min) — that's documented in the route's
-// manifest so agents know to download promptly.
+// fetch (no extra SDK to add) and its image models follow brand/style prompts
+// well. The original DALL·E 3 design returned an expiring hosted URL; the GPT
+// Image models return base64, which the route wraps as a data: URI (no expiry).
 
 /** What the route asks a provider to render. */
 export interface ImageGenRequest {
@@ -32,7 +31,7 @@ export interface ImageGenResult {
   /** Provider key, e.g. "openai". */
   provider: string;
   /**
-   * Provider-reported token usage (gpt-image-1 bills image output as tokens).
+   * Provider-reported token usage (GPT Image models bill image output as tokens).
    * Absent when the provider omits it — cost then logs as unknown, never 0.
    */
   usage?: { inputTokens: number; outputTokens: number };
@@ -61,7 +60,7 @@ export interface ImageProvider {
   generate(req: ImageGenRequest): Promise<ImageGenResult>;
 }
 
-// --- OpenAI (DALL·E 3) ------------------------------------------------------
+// --- OpenAI (GPT Image) -----------------------------------------------------
 
 const OPENAI_IMAGES_URL = "https://api.openai.com/v1/images/generations";
 
@@ -69,9 +68,10 @@ const OPENAI_IMAGES_URL = "https://api.openai.com/v1/images/generations";
 // vs. a generic bad-request. Kept loose; OpenAI's wording varies.
 const POLICY_RE = /content policy|safety system|safety guidelines|rejected|moderation|not allowed|violat/i;
 
-// Map our public quality value to gpt-image-1's native scale (low|medium|high).
-// "medium" is the v1 default: ~$0.04-0.06/image at the supported sizes, well
-// under the $0.25 flat price. "high" (~$0.17) is intentionally not the default.
+// Map our public quality value to the GPT Image scale (low|medium|high).
+// "medium" is the v1 default (the route caps quality at it): ~$0.044/image on
+// gpt-image-2.6-flare at 1024x1024 (1,449 output tokens at $30/MTok, measured
+// 2026-12-07), well under the $0.25 flat price. "high" is not reachable in v1.
 function mapQuality(q: string): "low" | "medium" | "high" {
   const v = (q || "").toLowerCase();
   if (v === "low") return "low";
@@ -81,10 +81,12 @@ function mapQuality(q: string): "low" | "medium" | "high" {
 
 class OpenAIImageProvider implements ImageProvider {
   readonly name = "openai";
-  // gpt-image-1 is OpenAI's current image model (legacy dall-e-3 is not available
-  // on new projects). It returns base64 (no hosted URL) and no revised_prompt.
-  // Overridable via OPENAI_IMAGE_MODEL.
-  readonly model = process.env.OPENAI_IMAGE_MODEL || "gpt-image-1";
+  // OpenAI shut gpt-image-1 down on 2026-10-23 and gpt-image-1-mini/1.5 on
+  // 2026-12-01; the route answered a retriable 502 until 2026-12-07. Default is
+  // gpt-image-2.6-flare (OpenAI: "fast image generation"). Same request shape:
+  // sizes 1024x1024/1536x1024/1024x1536, quality low|medium|high, returns
+  // b64_json PNG, no revised_prompt. Overridable via OPENAI_IMAGE_MODEL.
+  readonly model = process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.6-flare";
 
   async generate(req: ImageGenRequest): Promise<ImageGenResult> {
     const apiKey = process.env.OPENAI_API_KEY;
@@ -115,7 +117,7 @@ class OpenAIImageProvider implements ImageProvider {
           n: 1,
           size: req.size,
           quality: mapQuality(req.quality),
-          // gpt-image-1 always returns base64; it rejects response_format.
+          // GPT Image models always return base64; they reject response_format.
         }),
         signal: controller.signal,
       });
@@ -148,6 +150,12 @@ class OpenAIImageProvider implements ImageProvider {
       if (res.status === 401 || res.status === 403) {
         throw new ImageProviderError("Image generation is not configured", 503, false);
       }
+      // The model itself is gone (OpenAI retired it). Retrying cannot help, so
+      // say so instead of the generic retriable 502 agents saw for six weeks
+      // after gpt-image-1 was shut down.
+      if ((res.status === 400 || res.status === 404) && /does not exist|model_not_found|has been deprecated|shut down/i.test(detail)) {
+        throw new ImageProviderError("Image model is unavailable", 503, false);
+      }
       // 429 / 5xx / other → transient upstream error.
       throw new ImageProviderError("Image provider error", 502, true);
     }
@@ -158,7 +166,7 @@ class OpenAIImageProvider implements ImageProvider {
       usage?: { input_tokens?: number; output_tokens?: number };
     };
     const item = data?.data?.[0];
-    // gpt-image-1 returns b64_json; older models may return a hosted url. Prefer
+    // GPT Image models return b64_json; older models may return a hosted url. Prefer
     // a hosted url if present, else wrap the base64 PNG as a self-contained data
     // URI (no expiry — agents can use or decode it directly).
     const imageUrl = item?.url

@@ -376,17 +376,6 @@ export const pricing = {
   // only while caps are enforced AND the real rate stays ≤ 0.15/0.60 — never raise
   // a cap without re-deriving. See src/routes/openai-gpt-4o-mini.ts + openai-passthrough.ts.
   openaiGpt4oMini: "$0.005",
-  // Flat per-call price for POST /openai/gpt-4-1-nano — an OpenAI-direct chat
-  // passthrough (no translation; request/response are OpenAI chat.completions-
-  // shaped). Derived from the enforced caps (24000 in-chars ~8k tok, 1024 out-tok)
-  // at gpt-4.1-nano's $0.10/$0.40 per-1M rates: worst case ≈ (8000×0.10 +
-  // 1024×0.40)/1e6 ≈ $0.0012, so the flat $0.005 clears ~4× at the ceiling
-  // (2026-07-24 market reprice from $0.01; caps unchanged).
-  // Guarantee holds only while the caps are enforced AND the real gpt-4.1-nano
-  // rate stays ≤ 0.10/0.40 — verify on the OpenAI dashboard before go-live and
-  // never raise a cap without re-deriving. See src/routes/openai-gpt-4-1-nano.ts +
-  // src/services/openai-passthrough.ts.
-  openaiGpt41Nano: "$0.005",
   // Flat per-call price for POST /openai/gpt-5-5 — an OpenAI-direct chat
   // passthrough to the reasoning-family gpt-5.5 (max_completion_tokens; sampling
   // params rejected). Derived from the enforced caps (96000 in-chars ~32k tok,
@@ -526,9 +515,10 @@ export const pricing = {
   // $0.001 floor (see pricing.textChunk). See src/services/local-embeddings.ts +
   // src/routes/embeddings-local.ts.
   embeddingsLocal: "$0.001",
-  // Flat per-call price for /ai-image/generate. gpt-image-1 at "medium" quality
-  // costs ~$0.04 (1024²) to ~$0.06 (1536-wide) per image, plus a ~$0.001 Claude
-  // Haiku metadata call — so $0.25 is ~4-6× margin. n=1 and standard(=medium)
+  // Flat per-call price for /ai-image/generate. gpt-image-2.6-flare at "medium"
+  // quality costs ~$0.044 per 1024² image (measured 2026-12-07; gpt-image-1 was
+  // ~$0.04-0.06 before OpenAI shut it down), plus a ~$0.002 Claude metadata
+  // call — so $0.25 is ~5× margin. n=1 and standard(=medium)
   // quality are capped in the route to keep the worst case bounded.
   // NOTE: this endpoint currently fails CDP facilitator settlement verify
   // ("paymentPayload invalid") — the price is NOT the cause (tested $0.10 too);
