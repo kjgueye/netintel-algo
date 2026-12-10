@@ -33,7 +33,6 @@ import { openaiGpt54Router } from "./routes/openai-gpt-5-4.js";
 import { openaiGpt54MiniRouter } from "./routes/openai-gpt-5-4-mini.js";
 import { openaiGpt54NanoRouter } from "./routes/openai-gpt-5-4-nano.js";
 import { openaiGpt51Router } from "./routes/openai-gpt-5-1.js";
-import { openaiGpt5NanoRouter } from "./routes/openai-gpt-5-nano.js";
 import { v1OpenAiCompatRouter } from "./routes/v1-openai-compat.js";
 import { v1EmbeddingsRouter } from "./routes/v1-embeddings.js";
 import { embeddingsLocalRouter } from "./routes/embeddings-local.js";
@@ -3306,76 +3305,6 @@ const routes = {
             object: "chat.completion",
             created: 1735689600,
             model: "gpt-5.1",
-            choices: [
-              {
-                index: 0,
-                message: { role: "assistant", content: "Hi!" },
-                finish_reason: "stop",
-              },
-            ],
-            usage: { prompt_tokens: 11, completion_tokens: 2, total_tokens: 13 },
-          },
-        },
-      }),
-    },
-  },
-  "POST /openai/gpt-5-nano": {
-    accepts: paidAccepts(pricing.openaiGpt5Nano),
-    // Keep this discovery blob SMALL and type-correct — the x402 client echoes
-    // `extensions` into the paymentPayload sent to CDP /verify (oversized → every
-    // payment rejected "paymentPayload invalid"), and the Bazaar indexer strictly
-    // validates each example value against its declared type (mismatch → silently
-    // never indexed). See memory x402-paymentpayload-size-limit + bazaar-strict-schema-validation.
-    description:
-      "Call OpenAI's gpt-5-nano via a single pay-per-call x402 endpoint — no OpenAI account or API key needed, pay $0.005 per request in USDC. Standard OpenAI chat.completions request/response shape, capped input and output.",
-    mimeType: "application/json",
-    extensions: {
-      ...declareDiscoveryExtension({
-        inputSchema: {
-          type: "object",
-          properties: {
-            messages: {
-              type: "array",
-              description:
-                "OpenAI chat messages: [{role:'system'|'user'|'assistant', content:string}]. Input capped ~24000 chars total.",
-              items: {
-                type: "object",
-                properties: {
-                  role: { type: "string", description: "system, user, or assistant" },
-                  content: { type: "string", description: "Message text" },
-                },
-                required: ["role", "content"],
-              },
-            },
-            max_completion_tokens: {
-              type: "number",
-              description: "Max output tokens. Optional — defaults to 1024, capped at 1024.",
-            },
-          },
-          required: ["messages"],
-        },
-        input: {
-          messages: [{ role: "user", content: "Say hi in one word." }],
-          max_completion_tokens: 16,
-        },
-        bodyType: "json",
-        output: {
-          schema: {
-            type: "object",
-            properties: {
-              id: { type: "string" },
-              object: { type: "string", description: "Always 'chat.completion'" },
-              created: { type: "number", description: "Unix timestamp (seconds)" },
-              model: { type: "string" },
-              choices: { type: "array", description: "Assistant message + finish_reason." },
-              usage: { type: "object", description: "prompt_tokens, completion_tokens, total_tokens" },
-            },
-          },
-          example: {
-            id: "chatcmpl-abc123",
-            object: "chat.completion",
-            created: 1735689600,
-            model: "gpt-5-nano",
             choices: [
               {
                 index: 0,
@@ -9707,4 +9636,4 @@ applyServiceMetadata(routes);
 export { routes };
 
 /** Every route router, in NetIntel's declaration order. */
-export const routers = [dnsRouter, sslRouter, sslCertQuickRouter, subnetRouter, redirectRouter, securityHeadersRouter, emailAuthRouter, cloudFingerprintRouter, schemaParseRouter, classifyRouter, messagesRouter, aiImageAssetsRouter, openaiGpt4oRouter, openaiGpt41Router, openaiGpt41MiniRouter, openaiGpt4oMiniRouter, openaiGpt55Router, openaiGpt54Router, openaiGpt54MiniRouter, openaiGpt54NanoRouter, openaiGpt51Router, openaiGpt5NanoRouter, v1OpenAiCompatRouter, v1EmbeddingsRouter, embeddingsLocalRouter, semanticRankRouter, openaiGpt52Router, openaiGpt56SolRouter, openaiGpt56TerraRouter, openaiGpt56LunaRouter, contentModerateRouter, entityExtractRouter, extractAddressRouter, extractContactRouter, extractInvoiceRouter, pdfParseRouter, extractResumeRouter, extractTableRouter, markdownCleanRouter, normalizeJsonRouter, textToJsonRouter, sentimentRouter, textSummarizeRouter, textChunkRouter, textStatsRouter, translateLongRouter, translateShortRouter, translateStructuredRouter, translateBatchRouter, asnLookupRouter, whoisRdapRouter, certTransparencyRouter, dnsPropagationRouter, dnssecRouter, ipBlacklistRouter, techFingerprintRouter, breachCheckRouter, domainAvailabilityRouter, emailIntelRouter, emailVerifyRouter, leadCheckRouter, ogScraperRouter, pageExtractRouter, webExtractRouter, webFetchRouter, webMonitorRouter, domainWatchRouter, exaSearchRouter, exaContentsRouter, exaAnswerRouter, phoneIntelRouter, robotsTxtRouter, rssParserRouter, usernameCheckRouter, waybackRouter, ipReputationRouter, cronParserRouter, currencyExchangeRouter, cryptoMarketRouter, gasPriceRouter, cryptoPriceRouter, cryptoOhlcRouter, currencyBatchRouter, currencyHistoryRouter, tokenInfoRouter, walletBalanceRouter, walletIntelRouter, ibanValidateRouter, marketSnapshotRouter, convertRouter, moneyParseRouter, jsonRepairRouter, schemaValidateRouter, schemaMapRouter, calendarIcsRouter, eventClassifyRouter, eventExtractRouter, githubIntelRouter, holidaysRouter, ipGeoRouter, weatherCurrentRouter, weatherForecastRouter, predictionMarketsRouter, predictionMarketRouter, jwtInspectorRouter, langDetectRouter, npmIntelRouter, sitemapParserRouter, urlSafetyRouter, bulkDomainRouter, domainAgeRouter, domainAppraiseRouter, domainReportRouter, ipRiskRouter, nameGenRouter, tldPriceRouter, typosquatRouter, domainDueDiligenceRouter, domainReportFullRouter, emailReportFullRouter, ipReportFullRouter, urlSafetyFullRouter, domainVendorRiskRouter, domainVetRouter];
+export const routers = [dnsRouter, sslRouter, sslCertQuickRouter, subnetRouter, redirectRouter, securityHeadersRouter, emailAuthRouter, cloudFingerprintRouter, schemaParseRouter, classifyRouter, messagesRouter, aiImageAssetsRouter, openaiGpt4oRouter, openaiGpt41Router, openaiGpt41MiniRouter, openaiGpt4oMiniRouter, openaiGpt55Router, openaiGpt54Router, openaiGpt54MiniRouter, openaiGpt54NanoRouter, openaiGpt51Router, v1OpenAiCompatRouter, v1EmbeddingsRouter, embeddingsLocalRouter, semanticRankRouter, openaiGpt52Router, openaiGpt56SolRouter, openaiGpt56TerraRouter, openaiGpt56LunaRouter, contentModerateRouter, entityExtractRouter, extractAddressRouter, extractContactRouter, extractInvoiceRouter, pdfParseRouter, extractResumeRouter, extractTableRouter, markdownCleanRouter, normalizeJsonRouter, textToJsonRouter, sentimentRouter, textSummarizeRouter, textChunkRouter, textStatsRouter, translateLongRouter, translateShortRouter, translateStructuredRouter, translateBatchRouter, asnLookupRouter, whoisRdapRouter, certTransparencyRouter, dnsPropagationRouter, dnssecRouter, ipBlacklistRouter, techFingerprintRouter, breachCheckRouter, domainAvailabilityRouter, emailIntelRouter, emailVerifyRouter, leadCheckRouter, ogScraperRouter, pageExtractRouter, webExtractRouter, webFetchRouter, webMonitorRouter, domainWatchRouter, exaSearchRouter, exaContentsRouter, exaAnswerRouter, phoneIntelRouter, robotsTxtRouter, rssParserRouter, usernameCheckRouter, waybackRouter, ipReputationRouter, cronParserRouter, currencyExchangeRouter, cryptoMarketRouter, gasPriceRouter, cryptoPriceRouter, cryptoOhlcRouter, currencyBatchRouter, currencyHistoryRouter, tokenInfoRouter, walletBalanceRouter, walletIntelRouter, ibanValidateRouter, marketSnapshotRouter, convertRouter, moneyParseRouter, jsonRepairRouter, schemaValidateRouter, schemaMapRouter, calendarIcsRouter, eventClassifyRouter, eventExtractRouter, githubIntelRouter, holidaysRouter, ipGeoRouter, weatherCurrentRouter, weatherForecastRouter, predictionMarketsRouter, predictionMarketRouter, jwtInspectorRouter, langDetectRouter, npmIntelRouter, sitemapParserRouter, urlSafetyRouter, bulkDomainRouter, domainAgeRouter, domainAppraiseRouter, domainReportRouter, ipRiskRouter, nameGenRouter, tldPriceRouter, typosquatRouter, domainDueDiligenceRouter, domainReportFullRouter, emailReportFullRouter, ipReportFullRouter, urlSafetyFullRouter, domainVendorRiskRouter, domainVetRouter];

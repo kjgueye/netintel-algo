@@ -467,17 +467,6 @@ export const pricing = {
   // go-live and never raise a cap without re-deriving. See
   // src/routes/openai-gpt-5-1.ts + src/services/openai-passthrough.ts.
   openaiGpt51: "$0.15",
-  // Flat per-call price for POST /openai/gpt-5-nano — an OpenAI-direct chat
-  // passthrough to the reasoning-family gpt-5-nano (max_completion_tokens; sampling
-  // params rejected). Derived from the enforced caps (24000 in-chars ~8k tok,
-  // 1024 out-tok) at gpt-5-nano's $0.05/$0.40 per-1M rates: worst case ≈
-  // (8000×0.05 + 1024×0.40)/1e6 ≈ $0.0008, so the flat $0.005 clears ~6× at the
-  // ceiling (2026-07-24 market reprice from $0.01; caps unchanged).
-  // Guarantee holds only while the caps are enforced AND
-  // the real gpt-5-nano rate stays ≤ 0.05/0.40 — verify on the OpenAI dashboard
-  // before go-live and never raise a cap without re-deriving. See
-  // src/routes/openai-gpt-5-nano.ts + src/services/openai-passthrough.ts.
-  openaiGpt5Nano: "$0.005",
   // Flat per-call price for POST /v1/chat/completions — the OpenAI-compat
   // GATEWAY (model chosen in the body, dispatched to the per-model passthrough
   // with that model's own caps). One flat x402 price must cover the priciest

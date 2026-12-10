@@ -71,6 +71,7 @@ export const MODEL_RATES: Record<string, ModelRate> = {
   // gpt-5-nano — reasoning-family model, uses max_completion_tokens and rejects
   // sampling params. Rates per the OpenAI dashboard; the $0.01 flat price on
   // /openai/gpt-5-nano is derived from these (see OPENAI-ENDPOINTS-HANDOFF.md).
+  // Route retired 2026-12-10 (OpenAI shuts gpt-5-nano down 2026-12-11); rate kept so historical rows still price.
   "gpt-5-nano": { inputPerMTok: 0.05, outputPerMTok: 0.4 },
   // OpenAI embeddings (/v1/embeddings). Embeddings have NO output tokens — the
   // handler stamps outputTokens: 0, so outputPerMTok never contributes. Rates

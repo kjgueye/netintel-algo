@@ -26,7 +26,7 @@
  *   npm run sync:from-netintel -- --check # report drift, write nothing (exit 1 if drift)
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -117,6 +117,26 @@ for (const { from, to } of DIRS) {
   for (const file of entries) {
     const next = normalize(readFileSync(join(srcDir, file), "utf8"));
     writeIfChanged(join(repoRoot, "src", to, file), next, `src/${to}/${file}`);
+  }
+  // These directories are byte-identical copies, so a file NetIntel deleted must go
+  // here too. Until 2026-12-10 it did not: the retired /openai/gpt-4-1-nano and
+  // /openai/gpt-5-nano handlers lingered as dead code after their routes left the
+  // table. Nothing Algorand-specific may live in these directories (see header).
+  const destDir = join(repoRoot, "src", to);
+  const upstream = new Set(entries);
+  let local: string[] = [];
+  try {
+    local = readdirSync(destDir).filter((f) => f.endsWith(".ts"));
+  } catch {
+    local = [];
+  }
+  for (const file of local) {
+    if (upstream.has(file)) continue;
+    drifted.push(`src/${to}/${file} (deleted upstream)`);
+    if (!checkOnly) {
+      unlinkSync(join(destDir, file));
+      copied++;
+    }
   }
 }
 
