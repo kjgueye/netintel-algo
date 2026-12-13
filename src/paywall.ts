@@ -24,6 +24,40 @@ interface PaywallAccept {
 interface PaywallRoute {
   accepts: PaywallAccept | PaywallAccept[];
   description?: string;
+  /** The Bazaar discovery declaration: a REAL example request and response. */
+  extensions?: {
+    bazaar?: {
+      info?: {
+        input?: { method?: string; queryParams?: Record<string, unknown>; body?: unknown };
+        output?: { example?: unknown };
+      };
+    };
+  };
+}
+
+const EXAMPLE_MAX = 1200;
+
+/** A copy-pasteable curl for the route's declared example input (GET query or POST JSON body). */
+function exampleCurl(method: string, url: string, input?: PaywallRoute["extensions"]): string | null {
+  const inp = input?.bazaar?.info?.input;
+  if (!inp) return null;
+  if (inp.queryParams && Object.keys(inp.queryParams).length) {
+    const qs = new URLSearchParams(
+      Object.entries(inp.queryParams).map(([k, v]) => [k, String(v)])
+    ).toString();
+    return `curl -sS "${url}?${qs}"`;
+  }
+  if (inp.body !== undefined) {
+    return `curl -sS -X ${method} "${url}" \\\n  -H "content-type: application/json" \\\n  -d '${JSON.stringify(inp.body)}'`;
+  }
+  return `curl -sS -X ${method} "${url}"`;
+}
+
+function exampleOutput(ext?: PaywallRoute["extensions"]): string | null {
+  const ex = ext?.bazaar?.info?.output?.example;
+  if (ex === undefined) return null;
+  const text = JSON.stringify(ex, null, 2);
+  return text.length > EXAMPLE_MAX ? text.slice(0, EXAMPLE_MAX) + "\n  …" : text;
 }
 
 const NETWORK_LABEL: Record<string, string> = {
@@ -60,6 +94,15 @@ export function renderPaywall(routeKey: string, route: PaywallRoute, baseUrl: st
     .map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td><code>${escapeHtml(v)}</code></td></tr>`)
     .join("");
   const merchantId = Buffer.from(config.payTo).toString("base64").replace(/=+$/, "").slice(0, 32);
+  const curl = exampleCurl(method, url, route.extensions);
+  const output = exampleOutput(route.extensions);
+  const exampleSection = curl
+    ? `<h2>Example request</h2>
+<p class="muted">The same example an agent reads from the JSON challenge (<code>extensions.bazaar.info</code>) — add the payment header and this is a real call.</p>
+<pre>${escapeHtml(curl)}</pre>` +
+      (output ? `<h2>Example response</h2>
+<pre>${escapeHtml(output)}</pre>` : "")
+    : "";
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>402 Payment Required — ${escapeHtml(method)} ${escapeHtml(path)}</title>
@@ -79,6 +122,7 @@ table{border-collapse:collapse;width:100%}th{text-align:left;padding:6px 10px 6p
 <h2>How to pay</h2>
 <p>This endpoint is paid per call with <a href="https://x402.org">x402</a>. An x402 client reads the requirements from this response, signs a USDC transfer on ${escapeHtml(netLabel)} (gasless — the <a href="https://facilitator.goplausible.xyz">GoPlausible facilitator</a> sponsors the fee), and retries with the payment header. You are only charged when the call succeeds.</p>
 <pre>curl -sS -H "Accept: application/json" "${escapeHtml(url)}"   # the machine-readable challenge</pre>
+${exampleSection}
 <h2>Links</h2>
 <ul>
 <li><a href="${escapeHtml(baseUrl)}/.well-known/x402">Catalog</a> · <a href="${escapeHtml(baseUrl)}/openapi.json">OpenAPI</a> · <a href="${escapeHtml(baseUrl)}/llms.txt">llms.txt</a></li>

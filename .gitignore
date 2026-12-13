@@ -28,3 +28,10 @@ scripts/pay-test.ts
 
 # demo recordings live in GitHub Releases, never in the tree
 *.mp4
+
+# Added 2026-12-13: env files, venvs, build output, logs, local-only artifacts
+.venv/
+venv/
+build/
+/*.pdf
+/*.pptx
