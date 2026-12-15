@@ -47,7 +47,8 @@ export const pricing = {
   certTransparency: "$0.010",
   dnsPropagation: "$0.030",
   dnssec: "$0.030",
-  ipBlacklist: "$0.050",
+  // Cut $0.050 -> $0.005 on 2026-12-13 (price-position review: AbuseIPDB/OTX free-tier keys + DNSBLs, zero per-call COGS; comparable median $0.002).
+  ipBlacklist: "$0.005",
   techFingerprint: "$0.050",
   breachCheck: "$0.010",
   domainAvailability: "$0.010",
@@ -60,16 +61,22 @@ export const pricing = {
   // EXA-SEARCH-HANDOFF.md spec 24.
   emailVerify: "$0.001",
   ogScraper: "$0.010",
-  pageExtract: "$0.050",
+  // Cut $0.050 -> $0.003 on 2026-12-13 (price-position review: keyless fetch, zero COGS; matches /web/fetch at $0.003).
+  pageExtract: "$0.003",
   phoneIntel: "$0.050",
-  robotsTxt: "$0.010",
+  // Cut $0.010 -> $0.003 on 2026-12-13 (price-position review: keyless fetch, zero COGS; matches /web/fetch at $0.003).
+  robotsTxt: "$0.003",
   rssParser: "$0.010",
   usernameCheck: "$0.030",
-  wayback: "$0.010",
-  ipReputation: "$0.050",
-  cronParser: "$0.030",
+  // Cut $0.010 -> $0.003 on 2026-12-13 (price-position review: keyless fetch, zero COGS; matches /web/fetch at $0.003).
+  wayback: "$0.003",
+  // Cut $0.050 -> $0.005 on 2026-12-13 (price-position review: AbuseIPDB/OTX free-tier keys + DNSBLs, zero per-call COGS; comparable median $0.002).
+  ipReputation: "$0.005",
+  // Cut $0.030 -> $0.002 on 2026-12-13 (price-position review: zero COGS (local compute / keyless), comparable median $0.001-0.002).
+  cronParser: "$0.002",
   currencyExchange: "$0.010",
-  convert: "$0.01",
+  // Cut $0.01 -> $0.002 on 2026-12-13 (price-position review: zero COGS (local compute / keyless), comparable median $0.001-0.002).
+  convert: "$0.002",
   // Structured spot price + 24h stats + mcap/supply from keyless upstreams
   // (Coinbase Exchange + CoinGecko) behind a 60s in-process cache, so upstream
   // load is ~1 round/min/symbol at any paid volume — effectively pure margin.
@@ -144,7 +151,8 @@ export const pricing = {
   // at all (the one unburnable endpoint in the Finance batch). $0.005
   // funnel-probe tier per the Finance batch ladder; IBAN is a near-empty
   // Bazaar category (~67 resources). See FINANCE-BATCH-HANDOFF.md.
-  ibanValidate: "$0.005",
+  // Cut $0.005 -> $0.002 on 2026-12-13 (price-position review: zero COGS (local compute / keyless), comparable median $0.001-0.002).
+  ibanValidate: "$0.002",
   // One-call market briefing (GET /market/snapshot) — crypto majors, fiat
   // crosses, Base/Ethereum gas, and the fear/greed index fetched concurrently
   // with graceful partial failure, all behind a 60s whole-snapshot cache (the
@@ -154,7 +162,8 @@ export const pricing = {
   // one call instead of orchestrating four. See FINANCE-BATCH-HANDOFF.md.
   marketSnapshot: "$0.05",
   githubIntel: "$0.030",
-  holidays: "$0.005",
+  // Cut $0.005 -> $0.002 on 2026-12-13 (price-position review: zero COGS (local compute / keyless), comparable median $0.001-0.002).
+  holidays: "$0.002",
   ipGeo: "$0.002",
   // Live weather + 3-day forecast (GET|POST /weather/current) — keyless
   // open-meteo geocoding + forecast behind a required 10-min per-location
@@ -178,10 +187,12 @@ export const pricing = {
   // an agent that found a market via /prediction/markets pays a small step to
   // pull its full state (all outcomes + odds + description + resolution terms).
   predictionMarket: "$0.003",
-  jwtInspector: "$0.005",
+  // Cut $0.005 -> $0.002 on 2026-12-13 (price-position review: zero COGS (local compute / keyless), comparable median $0.001-0.002).
+  jwtInspector: "$0.002",
   langDetect: "$0.005",
   npmIntel: "$0.010",
-  sitemapParser: "$0.010",
+  // Cut $0.010 -> $0.003 on 2026-12-13 (price-position review: keyless fetch, zero COGS; matches /web/fetch at $0.003).
+  sitemapParser: "$0.003",
   // Cut $0.050→$0.010 on 2026-09-02 to match the Bazaar market median ($0.01;
   // we were 5× over, 10/12 competitors cheaper, 73 payers going elsewhere).
   // Keyless upstreams (COGS ~$0). See the pricing deep-dive. urlSafetyFull
@@ -207,12 +218,12 @@ export const pricing = {
   urlSafetyFull: "$0.15",
   // Composite domain trust/risk bundle (POST /domain/vendor-risk). Priced on the
   // aggregator floor rule: strictly ABOVE the most expensive single underlying
-  // check (ip-reputation $0.050) and strictly BELOW the sum of the six it
-  // composes — domain-age $0.030 + ssl $0.030 + dns $0.002 + email-auth $0.002 +
-  // ip-reputation $0.050 + cert-transparency $0.010 = $0.124. $0.10 clears both
-  // and lands on the existing $0.100 composite tier (domain-report/ip-risk/bulk-
-  // domain), giving agents a ~19% incentive to call the bundle over the parts.
-  domainVendorRisk: "$0.10",
+  // check (domain-age $0.030) and strictly BELOW the sum of the six it
+  // composes — domain-age $0.030 + ssl $0.007 + dns $0.002 + email-auth $0.002 +
+  // ip-reputation $0.005 + cert-transparency $0.010 = $0.056.
+  // Cut $0.10 -> $0.05 on 2026-12-13: knock-on of the ip-reputation cut
+  // ($0.050 -> $0.005), which took the sum of parts below $0.10.
+  domainVendorRisk: "$0.05",
   // Composite name-selection bundle (POST /domain/vet). Verified in-band against
   // the three primitives it composes, read from this same table: bulk-domain
   // $0.100 + domain-appraise $0.030 + typosquat $0.050 = $0.180 sum, $0.100 max
@@ -245,7 +256,8 @@ export const pricing = {
   // over) + backend swapped Haiku → gpt-4o-mini (see src/services/openai-json.ts),
   // so worst-case COGS clears margin at these prices. Long keeps a premium (8192
   // out-tok → ~$0.007 worst-case). See the pricing deep-dive.
-  translateLong: "$0.02",
+  // Cut $0.02 -> $0.01 on 2026-12-13 (price-position review: gpt-4o-mini, worst-case COGS <= $0.007, inside the 80% rule).
+  translateLong: "$0.01",
   translateShort: "$0.01",
   // Structure-preserving translation (POST /translate/structured): placeholder/tag
   // extraction + post-translation diff + corrective retry on top of prose. Cut
@@ -263,8 +275,10 @@ export const pricing = {
   extractAddress: "$0.01",
   extractContact: "$0.01",
   extractInvoice: "$0.02",
-  extractResume: "$0.02",
-  extractTable: "$0.02",
+  // Cut $0.02 -> $0.01 on 2026-12-13 (price-position review: gpt-4o-mini, worst-case COGS <= $0.007, inside the 80% rule).
+  extractResume: "$0.01",
+  // Cut $0.02 -> $0.01 on 2026-12-13 (price-position review: gpt-4o-mini, worst-case COGS <= $0.007, inside the 80% rule).
+  extractTable: "$0.01",
   markdownClean: "$0.03",
   normalizeJson: "$0.05",
   textToJson: "$0.05",
