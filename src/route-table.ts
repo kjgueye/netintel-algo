@@ -272,7 +272,7 @@ const webFetchInput = { url: "https://api.dexscreener.com/latest/dex/tokens/0x83
 const webFetchBase = {
   accepts: paidAccepts(pricing.webFetch),
   description:
-    "Fetch any URL and get the raw body back — JSON parsed, everything else as text — from safe server-side egress. For data APIs (ArcGIS, government/open-data portals, blob storage) that /web/extract's markdown conversion mangles. No API key, SSRF-guarded, billed only on a usable 2xx response. Pass url as ?url= (GET) or a JSON body (POST).",
+    "Fetch URL raw, or fetch JSON from an API: send any public URL and get the response body back — JSON parsed, everything else as text — from safe server-side egress. For data APIs (ArcGIS, government/open-data portals, blob storage) that /web/extract's markdown conversion mangles. No API key, SSRF-guarded, billed only on a usable 2xx response. Pass url as ?url= (GET) or a JSON body (POST).",
   mimeType: "application/json",
 };
 const webFetchOutput = {
@@ -881,7 +881,7 @@ const exaAnswerOutput = {
 const exaAnswerBase = {
   accepts: paidAccepts(pricing.exaAnswer),
   description:
-    "Ask a question, get a direct answer grounded in a live web search, with numbered citations (title, url, published_date). One call replaces search + read + summarize. For ranked results instead of a synthesized answer use /exa/search. Keyless x402, pay per call on Base or Solana.",
+    "Web answer with citations: ask a question, get a direct answer grounded in a live web search, with numbered citations (title, url, published_date). One call replaces search + read + summarize. For ranked results instead of a synthesized answer use /exa/search. Keyless x402, pay per call on Base or Solana.",
   mimeType: "application/json",
 };
 const exaAnswerRouteConfig = {
@@ -2145,7 +2145,7 @@ const routes = {
   "POST /email-auth": {
     accepts: paidAccepts(pricing.emailAuth),
     description:
-      "Email deliverability & domain security check — validates SPF, DKIM (multi-selector), and DMARC, detects spoofing and misconfigurations, and returns an A–F email security grade with transparent deductions. Anti-spam / anti-phishing readiness for any sending domain.",
+      "SPF, DKIM and DMARC check for any domain: email deliverability and anti-spoofing audit that validates all three (DKIM across multiple selectors), flags misconfigurations, and returns an A–F email security grade with transparent deductions. Anti-spam / anti-phishing readiness for any sending domain.",
     mimeType: "application/json",
     extensions: {
       ...declareDiscoveryExtension({
@@ -8614,7 +8614,7 @@ const routes = {
   "GET /url-safety/check": {
     accepts: paidAccepts(pricing.urlSafety),
     description:
-      "Check a URL against URLhaus malware database and heuristic phishing pattern analysis — returns threat classification, malware family if known, threat confidence, and risk score so agents can screen links before following them or sharing them in automated workflows.",
+      "Check a URL against Google Web Risk, Google's live unsafe-URL list for malware, phishing and unwanted software, plus heuristic phishing pattern analysis — returns threat classification, Google's threat types when listed, confidence, and risk score so agents can screen links before following or sharing them. If the lookup fails you get a 503 and are not charged, never a false clean.",
     mimeType: "application/json",
     extensions: {
       ...declareDiscoveryExtension({
@@ -8634,12 +8634,22 @@ const routes = {
             type: "object",
             properties: {
               url: { type: "string" },
-              in_urlhaus: { type: "boolean" },
+              reputation_sources: {
+                type: "array",
+                description: "Reputation feeds that answered for this verdict (never empty: no feed, no verdict, 503)",
+                items: {
+                  type: "object",
+                  properties: { source: { type: "string", enum: ["google_web_risk", "urlhaus"] }, listed: { type: "boolean" } },
+                },
+              },
+              blacklisted_gsb: { type: ["boolean", "null"], description: "On Google's unsafe-URL list (via Web Risk); null if Web Risk was not consulted" },
+              web_risk_threat_types: { type: "array", items: { type: "string" } },
+              in_urlhaus: { type: ["boolean", "null"], description: "Null if URLhaus was not consulted" },
               urlhaus_status: { type: ["string", "null"] },
               threat_type: { type: ["string", "null"] },
               malware_families: { type: "array", items: { type: "string" } },
-              blacklisted_gsb: { type: "boolean" },
-              blacklisted_surbl: { type: "boolean" },
+              blacklisted_surbl: { type: ["boolean", "null"] },
+              spamhaus_dbl: { type: ["string", "null"] },
               heuristic_flags: { type: "array", items: { type: "string" } },
               threat_classification: { type: "string" },
               confidence: { type: "string" },
@@ -8651,12 +8661,15 @@ const routes = {
           },
           example: {
             url: "https://example.com/page",
-            in_urlhaus: false,
+            reputation_sources: [{ source: "google_web_risk", listed: false }],
+            blacklisted_gsb: false,
+            web_risk_threat_types: [],
+            in_urlhaus: null,
             urlhaus_status: null,
             threat_type: null,
             malware_families: [],
-            blacklisted_gsb: false,
-            blacklisted_surbl: false,
+            blacklisted_surbl: null,
+            spamhaus_dbl: null,
             urlhaus_reference: null,
             heuristic_flags: [],
             threat_classification: "clean",
@@ -9518,7 +9531,7 @@ const routes = {
   "GET /url-safety/full": {
     accepts: paidAccepts(pricing.urlSafetyFull),
     description:
-      "One call vets a URL end to end — traces its full redirect chain, checks it against the URLhaus malware database plus phishing heuristics, audits its security headers, and inspects its SSL certificate — concurrent with graceful partial-failure handling, so agents get a complete safety verdict before following a link.",
+      "One call vets a URL end to end — traces its full redirect chain, checks it against Google Web Risk's live unsafe-URL list plus phishing heuristics, audits its security headers, and inspects its SSL certificate — concurrent with graceful partial-failure handling, so agents get a complete safety verdict before following a link.",
     mimeType: "application/json",
     extensions: {
       ...declareDiscoveryExtension({
@@ -9554,7 +9567,7 @@ const routes = {
             generated_at: "2026-06-16T01:00:00Z",
             sections: {
               redirects: { available: true, hops: 1, final_url: "https://www.example.com/page", open_redirect: false },
-              malware: { available: true, in_urlhaus: false, threat_classification: "clean", heuristic_flags: [] },
+              malware: { available: true, reputation_sources: [{ source: "google_web_risk", listed: false }], blacklisted_gsb: false, web_risk_threat_types: [], in_urlhaus: null, threat_classification: "clean", heuristic_flags: [] },
               security_headers: { available: true, present: ["Strict-Transport-Security"], missing: ["Content-Security-Policy"] },
               ssl: { available: true, valid: true, issuer: "DigiCert Inc", days_until_expiry: 200 },
             },

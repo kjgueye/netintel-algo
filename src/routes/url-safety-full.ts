@@ -2,7 +2,12 @@ import { Router, type Request, type Response } from "express";
 import { validateUrl, ValidationError } from "../utils/validators.js";
 import { timeouts } from "../config.js";
 import { runRedirectTrace } from "./redirect.js";
-import { runUrlSafety } from "./url-safety.js";
+import {
+  runUrlSafety,
+  ReputationUnavailableError,
+  sendReputationUnavailable,
+  WEB_RISK_ADVISORY,
+} from "./url-safety.js";
 import { runSecurityHeaders } from "./security-headers.js";
 import { runSslAnalyze } from "./ssl.js";
 
@@ -92,6 +97,23 @@ urlSafetyFullRouter.get("/url-safety/full", async (req: Request, res: Response) 
       withTimeout(runSslAnalyze(parsed.hostname), timeout),
     ]);
 
+    // The malware section IS the safety verdict. Without a reputation answer
+    // (unconfigured, failed, timed out) the old code still said "safe" when the
+    // other three sections were fine. No reputation verdict → 503, not charged.
+    if (malR.status === "rejected") {
+      const reason = malR.reason;
+      if (reason instanceof ValidationError) throw reason;
+      const err =
+        reason instanceof ReputationUnavailableError
+          ? reason
+          : new ReputationUnavailableError([
+              reason instanceof TimeoutError ? "reputation lookup timeout" : "reputation lookup failed",
+            ]);
+      console.error("url-safety-full: reputation unavailable:", err.reasons.join("; "));
+      sendReputationUnavailable(res, err);
+      return;
+    }
+
     const redirOk = redirR.status === "fulfilled";
     const malOk = malR.status === "fulfilled";
     const secOk = secR.status === "fulfilled";
@@ -131,6 +153,9 @@ urlSafetyFullRouter.get("/url-safety/full", async (req: Request, res: Response) 
     const malware = malOk
       ? {
           available: true,
+          reputation_sources: malData!.reputation_sources,
+          blacklisted_gsb: malData!.blacklisted_gsb,
+          web_risk_threat_types: malData!.web_risk_threat_types,
           in_urlhaus: malData!.in_urlhaus,
           threat_classification: malData!.threat_classification,
           heuristic_flags: malData!.heuristic_flags,
@@ -198,8 +223,13 @@ urlSafetyFullRouter.get("/url-safety/full", async (req: Request, res: Response) 
     }
 
     // Content-based deductions (only for sections that succeeded).
-    if (malOk && malData!.in_urlhaus) {
-      deduct("in_malware_db", 60, "URL is listed in the URLhaus malware database");
+    const reputationListed = malOk && malData!.reputation_sources.some((s) => s.listed);
+    if (reputationListed) {
+      const names = malData!.reputation_sources
+        .filter((s) => s.listed)
+        .map((s) => (s.source === "google_web_risk" ? "Google Web Risk" : "URLhaus"))
+        .join(" and ");
+      deduct("in_malware_db", 60, `URL is listed by ${names}`);
     }
     if (malOk && malData!.threat_classification === "malicious") {
       deduct("malicious_heuristics", 25, "URL classified as malicious");
@@ -231,7 +261,7 @@ urlSafetyFullRouter.get("/url-safety/full", async (req: Request, res: Response) 
 
     // --- Safety verdict ---
     const isDangerous =
-      malOk && (malData!.in_urlhaus || malData!.threat_classification === "malicious");
+      malOk && (reputationListed || malData!.threat_classification === "malicious");
     const isSuspicious =
       (malOk && malData!.heuristic_flags.length > 0) ||
       (redirOk && openRedirect) ||
@@ -256,6 +286,7 @@ urlSafetyFullRouter.get("/url-safety/full", async (req: Request, res: Response) 
       score,
       grade: calculateGrade(score),
       findings,
+      ...(malData?.advisory ? { advisory: WEB_RISK_ADVISORY } : {}),
     });
   } catch (err) {
     if (err instanceof ValidationError) {
