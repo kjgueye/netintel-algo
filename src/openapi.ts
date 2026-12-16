@@ -63,7 +63,14 @@ function summaryFrom(text: string, path: string, max = 100): string {
 
 function buildOperation(method: string, path: string, route: RouteConfig): Json {
   const isPost = method.toUpperCase() === "POST";
-  const price = firstAccepts(route)?.price ?? "$0";
+  // A variable-priced route (/messages: tiered by max_tokens) carries a price
+  // FUNCTION plus static priceMin/priceMax/priceDisplay; describe it as dynamic,
+  // the way NetIntel's openapi does, instead of calling .replace on a function.
+  const accept = firstAccepts(route) as
+    | { price?: unknown; priceMin?: string; priceMax?: string; priceDisplay?: string }
+    | undefined;
+  const variable = typeof accept?.price !== "string" && typeof accept?.priceMin === "string";
+  const price = typeof accept?.price === "string" ? accept.price : accept?.priceMin ?? "$0";
   const bazaar = (route.extensions as { bazaar?: any } | undefined)?.bazaar;
 
   // input params: GET -> input.properties.queryParams, POST -> input.properties.body
@@ -108,7 +115,18 @@ function buildOperation(method: string, path: string, route: RouteConfig): Json 
   }
 
   op["x-payment-info"] = {
-    price: { mode: "fixed", currency: "USD", amount: toAmount(price) },
+    price: variable
+      ? {
+          mode: "dynamic",
+          currency: "USD",
+          min: toAmount(price),
+          max: toAmount(accept!.priceMax ?? price),
+          amount: toAmount(price),
+          minAmount: toAmount(price),
+          maxAmount: toAmount(accept!.priceMax ?? price),
+          ...(accept!.priceDisplay ? { note: accept!.priceDisplay } : {}),
+        }
+      : { mode: "fixed", currency: "USD", amount: toAmount(price) },
     protocols: [{ x402: {} }],
   };
 

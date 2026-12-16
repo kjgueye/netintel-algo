@@ -163,6 +163,19 @@ function firstAccepts(route: DiscoveryRoute) {
   return Array.isArray(route.accepts) ? route.accepts[0] : route.accepts;
 }
 
+/**
+ * The price discovery lists. A variable-priced route (/messages since NetIntel
+ * 58f8528: tiered by max_tokens) carries a price FUNCTION plus a static
+ * `priceMin` floor; list the floor, as the directories do. Before this, the
+ * function reached priceRange()'s string .replace and 500'd the whole manifest.
+ */
+function listedPrice(accept: unknown): string | undefined {
+  const a = accept as { price?: unknown; priceMin?: unknown } | undefined;
+  if (typeof a?.price === "string") return a.price;
+  if (typeof a?.priceMin === "string") return a.priceMin;
+  return undefined;
+}
+
 /** Flatten the routes object into an ordered endpoint list (declaration order). */
 function listEndpoints(routes: Record<string, DiscoveryRoute>): Endpoint[] {
   return Object.entries(routes).flatMap(([key, route]) => {
@@ -172,7 +185,7 @@ function listEndpoints(routes: Record<string, DiscoveryRoute>): Endpoint[] {
       {
         method: key.slice(0, sp),
         path: key.slice(sp + 1),
-        price: firstAccepts(route)?.price,
+        price: listedPrice(firstAccepts(route)),
         description: route.description,
         mimeType: route.mimeType,
         bazaar: route.extensions?.bazaar as Endpoint["bazaar"],
@@ -630,7 +643,7 @@ export function discoveryRouter(routes: Record<string, DiscoveryRoute>, opts: Di
             scheme: a.scheme,
             network: a.network,
             payTo: a.payTo,
-            price: a.price,
+            price: listedPrice(a),
           })),
           method,
           description: route.description,
