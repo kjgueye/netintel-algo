@@ -343,11 +343,14 @@ export const pricing = {
   // still $0.050 pending its own demand signal (thin traffic) — no longer priced
   // in parity with schemaParse. See src/routes/event-extract.ts + the pricing deep-dive.
   eventExtract: "$0.050",
-  // Flat per-call price for /messages. Bounded input (24k chars) + max_tokens
-  // caps (see src/routes/messages.ts) hold the theoretical worst-case Sonnet 4.6
-  // cost to ~$0.038 (~1.6× at the ceiling); real calls cost ~$0.01–0.03, so this
-  // clears margin on every call.
-  messages: "$0.06",
+  // /messages is priced by the max_tokens the caller requests (tiers and the
+  // worst-case math live in src/services/messages-pricing.ts; every tier keeps
+  // its worst case at or below 80% of its price). `messages` is also the price
+  // when max_tokens is unset, so it is the published floor.
+  messages: "$0.06", // up to 1,024 output tokens (default)
+  messages2k: "$0.08", // up to 2,048
+  messages4k: "$0.15", // up to 4,096
+  messages8k: "$0.25", // up to 8,192 (larger requests are clamped to 8,192)
   // Flat per-call price for POST /openai/gpt-4o — an OpenAI-direct chat passthrough
   // (no translation; request/response are OpenAI chat.completions-shaped). Derived
   // from the enforced caps (48000 in-chars ~16k tok, 2048 out-tok) at gpt-4o's
@@ -738,8 +741,14 @@ export const timeouts = {
   calendarIcs: 5000,
   eventClassify: 30000,
   eventExtract: 30000,
-  // Anthropic Messages call for /messages (non-streaming, max_tokens <= 4096).
-  messages: 60000,
+  // Anthropic Messages call for /messages (non-streaming), one deadline per
+  // max_tokens tier: Sonnet 4.6 writes ~50 tokens/s, so a full 8,192-token reply
+  // needs ~3 minutes. All stay well under the 300 s a signed x402 payment is
+  // valid for, because we settle after the reply. See messages-pricing.ts.
+  messages: 60000, // up to 1,024 output tokens
+  messages2k: 90000, // up to 2,048
+  messages4k: 150000, // up to 4,096
+  messages8k: 240000, // up to 8,192
   // Upstream OpenAI chat.completions call for every /openai/<model> passthrough
   // (non-streaming). Shared across all OpenAI-direct endpoints; the flat price on
   // each is derived assuming the call completes within this wall-clock. A timeout

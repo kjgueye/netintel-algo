@@ -24,7 +24,7 @@ export const ICON_URL = "https://netintel.dev/favicon.png";
 
 // Explicit per-path tag sets for the retrieval-critical endpoints (the LLM
 // surface where the capability-query gap was measured, plus flagships).
-const TAG_OVERRIDES: Record<string, string[]> = {
+export const TAG_OVERRIDES: Record<string, string[]> = {
   "/messages": ["chat completion", "llm api", "ai chat", "claude", "no api key"],
   // TAG EXPERIMENT (intel/plans/gateway-14day-2026-09/EXPOSURE-ACTION.md).
   // Baseline 2026-09-13: this path and its alias below carried BYTE-IDENTICAL tags and
@@ -99,6 +99,11 @@ const TAG_OVERRIDES: Record<string, string[]> = {
   "/ip-geo/locate": ["ip geolocation", "ip location lookup", "geolocate ip address", "ip to country city", "ip lookup"],
   "/translate/short": ["translate text", "text translation", "translation api", "language translation", "localization"],
   "/asn-lookup/analyze": ["asn lookup", "asn lookup for ip", "bgp prefixes", "autonomous system", "ip to asn"],
+  // Business council 2026-12-15, Proposal A stage 1: this route had no override and
+  // fell through to the generic "/ip-" tags, so Mercator showed us nowhere for
+  // "is this ip address a proxy or vpn" (Bytemine /fraud-check won every phrasing).
+  // ip-risk.ts returns is_proxy (proxy/VPN) + is_hosting; it has no Tor flag, so no tor tag.
+  "/ip-risk/score": ["proxy detection", "vpn detection", "is ip a proxy or vpn", "ip fraud check", "ip risk score"],
   // Task-vocabulary tags. The 2026-09-09 discovery audit found /dns/lookup absent
   // from CDP search for task-shaped DNS phrasings ("resolve a hostname to its
   // addresses", "mail and text records") while ranking #7 for the endpoint-shaped
@@ -120,7 +125,7 @@ const TAG_OVERRIDES: Record<string, string[]> = {
 };
 
 // Family rules by path prefix — first match wins. Each ≤5 tags, ≤32 chars.
-const PREFIX_TAGS: Array<[string, string[]]> = [
+export const PREFIX_TAGS: Array<[string, string[]]> = [
   ["/openai/", ["chat completion", "llm api", "ai chat", "openai", "no api key"]],
   ["/translate/", ["translation", "translate api", "localization", "language", "llm translation"]],
   ["/extract/", ["data extraction", "document parsing", "structured data", "text to json", "llm extraction"]],
@@ -164,7 +169,7 @@ const PREFIX_TAGS: Array<[string, string[]]> = [
   ["/event-", ["event extraction", "calendar events", "date parsing", "text analysis", "llm"]],
 ];
 
-const DEFAULT_TAGS = ["network intelligence", "api for agents", "pay per call", "x402", "no api key"];
+export const DEFAULT_TAGS = ["network intelligence", "api for agents", "pay per call", "x402", "no api key"];
 
 export function tagsForPath(path: string): string[] {
   const override = TAG_OVERRIDES[path];

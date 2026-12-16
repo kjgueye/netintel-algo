@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { paymentHeaderValue } from "../payment-headers.js";
 import { config, pricing } from "../config.js";
+import { MESSAGES_PRICE_MAX, MESSAGES_PRICE_NOTE } from "../services/messages-pricing.js";
 import { resolveBaseUrl } from "../base-url.js";
 import { paidAccepts, signableAccepts } from "../accepts.js";
 import { makeOpenAiHandler, type OpenAiRouterConfig } from "../services/openai-passthrough.js";
@@ -131,7 +132,10 @@ function modelList() {
         owned_by: "anthropic",
         x402: {
           endpoint: "/messages",
+          // The default-tier price (max_tokens unset); more output costs more.
           price: pricing.messages,
+          price_max: MESSAGES_PRICE_MAX,
+          price_note: MESSAGES_PRICE_NOTE,
           via_gateway: null,
           gateway_price: null,
           networks: paidAccepts(pricing.messages).map((a) => a.network),

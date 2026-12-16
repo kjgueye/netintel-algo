@@ -1,32 +1,43 @@
 import { Router, type Request, type Response } from "express";
 import { randomUUID } from "crypto";
 import Anthropic from "@anthropic-ai/sdk";
-import { config, pricing, timeouts } from "../config.js";
+import { config, pricing } from "../config.js";
 import { ValidationError } from "../utils/validators.js";
 import { signableAccepts } from "../accepts.js";
 import { estimateTokens, tokenBudgetForCharCap, tokenDensityMessage } from "../utils/token-estimate.js";
 import { validateImageUrl } from "../services/openai-vision.js";
+import {
+  clampMaxTokens,
+  messagesTimeoutMs,
+  MESSAGES_MAX_INPUT_CHARS,
+  MESSAGES_PRICE_MIN,
+  MESSAGES_PRICE_MAX,
+  MESSAGES_PRICE_NOTE,
+} from "../services/messages-pricing.js";
+
+export { clampMaxTokens };
 
 // OpenAI-compatible chat endpoint over x402, served by Claude. The request body
 // is OpenAI chat.completions-shaped; we translate to the Anthropic Messages API,
 // then translate the reply back to a chat.completion object.
 //
-// Pricing is a FLAT per-call price (pricing.messages). x402/CDP settles a fixed,
-// pre-agreed amount, so we bound the worst case with hard caps on input size and
-// max_tokens and set the flat price to cover that worst case at a healthy markup:
+// Pricing is per call, set by the max_tokens the caller requests: $0.06 up to
+// 1,024 (the default), $0.08 up to 2,048, $0.15 up to 4,096, $0.25 up to 8,192
+// (larger values are clamped to 8,192). x402/CDP settles an amount fixed before
+// the model runs, so each tier's price covers the worst case at its ceiling: the
+// full input budget plus the tier's full output. The tiers, that math and the
+// per-tier deadlines live in src/services/messages-pricing.ts; the 402 quotes the
+// tier for THIS body and the handler sends Claude exactly that max_tokens.
 //
-//   Sonnet 4.6 buy: $3/MTok in, $15/MTok out. At the caps below the *theoretical*
-//   worst case (full 24k-char / ~7.5k-token input + a full 1024-token output) is
-//   ~ (7.5k in × $3 + 1024 out × $15)/1e6 ≈ $0.038, so the flat $0.06 price still
-//   clears ~1.6× at the ceiling. Real calls sit far under it: observed outputs run
-//   ~400 tokens (bounded JSON verdicts), so typical cost is ~$0.01–0.03 and margin
-//   ~2–6×. The 24k input cap (up from 6k) fits agent-swarm callers that send a full
-//   persona + world-state + inbox per turn — their most common bounce was this cap.
-//   The char cap assumes English (~3.2 chars/token); token-dense scripts (CJK ~1
-//   token/char) are additionally bounded by the estimateTokens() budget below, or
-//   24k chars of CJK (~$0.072 input alone) would exceed the flat price.
-//   Adding a model — or raising the input cap further — means re-checking that the
-//   flat price still covers its rates at the new ceiling.
+//   Real calls sit far under the ceilings: most outputs are short (median ~45
+//   tokens over 90 days), so typical cost is ~$0.01–0.03. The 24k input cap (up
+//   from 6k) fits agent-swarm callers that send a full persona + world-state +
+//   inbox per turn — their most common bounce was this cap. The char cap assumes
+//   English (~3.2 chars/token); token-dense scripts (CJK ~1 token/char) are
+//   additionally bounded by the estimateTokens() budget below, or 24k chars of
+//   CJK (~$0.072 input alone) would exceed the cheapest tier.
+//   Adding a model, a tier, or raising the input cap means re-checking every
+//   tier (tests/messages-pricing.test.ts does the arithmetic).
 //
 // Images (since 2026-10-14): up to MAX_IMAGES https image URLs in user messages,
 // as OpenAI image_url parts or Anthropic-native {type:"image",source:{type:"url"}}
@@ -71,17 +82,10 @@ function resolveModel(input: unknown): MessagesModel | null {
   return MODELS[key] ?? null;
 }
 
-// --- Caps (bound the cost so the flat price always clears margin) -----------
-const DEFAULT_MAX_TOKENS = 1024;
-const HARD_MAX_TOKENS = 1024;
+// --- Caps (bound the cost so each tier's price always clears margin) --------
+// max_tokens: clampMaxTokens() in messages-pricing.ts (default 1,024, max 8,192).
 // Total characters across all message content + system, ~24 KB (~7.5k tokens).
-const MAX_INPUT_CHARS = 24000;
-
-export function clampMaxTokens(input: unknown): number {
-  const n = Number(input);
-  if (!Number.isFinite(n) || n <= 0) return DEFAULT_MAX_TOKENS;
-  return Math.min(HARD_MAX_TOKENS, Math.floor(n));
-}
+const MAX_INPUT_CHARS = MESSAGES_MAX_INPUT_CHARS;
 
 // Sonnet 4.6 standard tier caps an image at 1568 visual tokens; reserve a
 // little above it for the block framing.
@@ -221,9 +225,14 @@ export function toAnthropicMessages(rawMessages: any[]): {
 
 // GET/HEAD return 402 so the Bazaar health prober sees a payment challenge
 // instead of a 404. (The POST is paywalled by paymentMiddleware.)
+// A bodiless probe is quoted the default tier; the tiers are stated alongside so
+// a caller reading only this challenge learns that more output costs more.
 const messagesPaymentRequired = {
   x402Version: 2,
   accepts: signableAccepts(pricing.messages),
+  priceModel: "tiered",
+  priceRange: { min: MESSAGES_PRICE_MIN, max: MESSAGES_PRICE_MAX },
+  priceNote: MESSAGES_PRICE_NOTE,
   error: "Payment required",
 };
 
@@ -297,7 +306,8 @@ messagesRouter.post("/messages", async (req: Request, res: Response) => {
     // money-parse): on timeout the in-flight request is actually cancelled. The
     // old Promise.race left it running — and its timer armed — after we answered.
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeouts.messages);
+    // The deadline grows with the tier: a full 8,192-token reply takes minutes.
+    const timer = setTimeout(() => controller.abort(), messagesTimeoutMs(maxTokens));
     let response: Anthropic.Message;
     try {
       response = await anthropic.messages.create(

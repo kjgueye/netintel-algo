@@ -11,6 +11,7 @@ import { paidAccepts } from "./accepts.js";
 import { applyServiceMetadata } from "./service-metadata.js";
 import { declareDiscoveryExtension } from "@x402-avm/extensions";
 import { pricing } from "./config.js";
+import { messagesAccepts } from "./services/messages-pricing.js";
 import { gatewayAccepts, GATEWAY_BODY_CLAUSE, GATEWAY_PRICING_SENTENCE, GATEWAY_PRICING_SENTENCE_ALIAS, GATEWAY_DEDICATED_SENTENCE, GATEWAY_MODEL_EXAMPLE, gatewaySettlementFailedBody } from "./services/gateway-pricing.js";
 import { dnsRouter } from "./routes/dns.js";
 import { sslRouter } from "./routes/ssl.js";
@@ -2350,9 +2351,12 @@ const routes = {
     },
   },
   "POST /messages": {
-    accepts: paidAccepts(pricing.messages),
+    // Priced per request by the max_tokens in the body (tiers in
+    // src/services/messages-pricing.ts). Keep the description's tier list in
+    // step with it — tests/messages-pricing.test.ts checks.
+    accepts: messagesAccepts(),
     description:
-      "OpenAI-compatible chat completions over x402, answered by Claude Sonnet 4.6 — send a messages array and get an assistant reply for Q&A, reasoning, agent planning, coding help, summarization, extraction, and classification. OpenAI chat.completions body and response. Vision: up to 4 https image_url parts. Flat $0.06; input ~24KB (each image counts 1,600 tokens), max_tokens 1024; no streaming.",
+      "OpenAI-compatible chat completions over x402, answered by Claude Sonnet 4.6 — send a messages array and get an assistant reply for Q&A, reasoning, agent planning, coding help, summarization, extraction, and classification. Vision: up to 4 https image_url parts. Priced by requested max_tokens: $0.06 up to 1,024 (default), $0.08 up to 2,048, $0.15 up to 4,096, $0.25 up to 8,192. Input ~24KB (images count 1,600 tokens each); no streaming.",
     mimeType: "application/json",
     extensions: {
       ...declareDiscoveryExtension({
@@ -2379,7 +2383,8 @@ const routes = {
             },
             max_tokens: {
               type: "number",
-              description: "Maximum output tokens. Optional — defaults to 1024, capped at 1024.",
+              description:
+                "Maximum output tokens; sets the price: up to 1024 $0.06 (default), 2048 $0.08, 4096 $0.15, 8192 $0.25. Larger values are clamped to 8192.",
             },
             temperature: {
               type: "number",
