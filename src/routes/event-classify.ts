@@ -4,6 +4,7 @@ import { config, pricing, timeouts } from "../config.js";
 import { ValidationError } from "../utils/validators.js";
 import { parseLooseJson } from "../utils/parse-loose-json.js";
 import { signableAccepts } from "../accepts.js";
+import { INPUT_TOKEN_BUDGETS, MAX_CONTEXT_CHARS, assertFieldLength, assertInputBudget } from "../utils/input-budget.js";
 
 export const eventClassifyRouter = Router();
 
@@ -93,14 +94,17 @@ eventClassifyRouter.post("/event-classify", async (req: Request, res: Response) 
     // Supply optional date context to the prompt only when present.
     const contextLines: string[] = [];
     if (typeof posted_at === "string" && posted_at.trim() !== "") {
+      assertFieldLength(posted_at.trim(), MAX_CONTEXT_CHARS, "posted_at");
       contextLines.push(`Posted at: ${posted_at.trim()}`);
     }
     if (typeof timezone === "string" && timezone.trim() !== "") {
+      assertFieldLength(timezone.trim(), MAX_CONTEXT_CHARS, "timezone");
       contextLines.push(`Timezone: ${timezone.trim()}`);
     }
     const userContent = contextLines.length
       ? `${contextLines.join("\n")}\n\n${text}`
       : text;
+    await assertInputBudget([userContent], INPUT_TOKEN_BUDGETS.eventClassify);
 
     // Single Haiku call, retried once on malformed JSON. A truncated response
     // (max_tokens) fails immediately — retrying would just burn another call.

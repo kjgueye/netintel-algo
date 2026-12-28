@@ -4,6 +4,7 @@ import { config, pricing, timeouts } from "../config.js";
 import { ValidationError } from "../utils/validators.js";
 import { parseLooseJson } from "../utils/parse-loose-json.js";
 import { signableAccepts } from "../accepts.js";
+import { INPUT_TOKEN_BUDGETS, MAX_ASPECT_CHARS, assertFieldLength, assertInputBudget } from "../utils/input-budget.js";
 
 export const sentimentRouter = Router();
 
@@ -77,6 +78,7 @@ sentimentRouter.post("/sentiment/analyze", async (req: Request, res: Response) =
         throw new ValidationError("aspects must be an array of up to 10 non-empty strings");
       }
       aspectList = aspects.map((a) => a.trim());
+      for (const aspect of aspectList) assertFieldLength(aspect, MAX_ASPECT_CHARS, "each aspect");
     }
 
     // Enforce the input cap before spending an LLM call.
@@ -85,6 +87,7 @@ sentimentRouter.post("/sentiment/analyze", async (req: Request, res: Response) =
     if (wordCount > MAX_WORDS || byteCount > MAX_BYTES) {
       throw new ValidationError("Input exceeds maximum size (10000 words or 50KB)");
     }
+    await assertInputBudget([text, ...(aspectList ?? [])], INPUT_TOKEN_BUDGETS.sentiment);
 
     const aspectInstruction = aspectList
       ? ` Also assess sentiment toward each of these aspects: ${aspectList.join(", ")}. Include an "aspects" object whose keys are EXACTLY those aspect names, each mapping to {"polarity":"positive|negative|neutral|mixed","score":-1.0..1.0}.`

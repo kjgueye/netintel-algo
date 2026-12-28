@@ -68,6 +68,9 @@ export const TAG_OVERRIDES: Record<string, string[]> = {
   "/wallet/intel": ["wallet intel", "wallet risk", "counterparty check", "wallet age", "trust score"],
   "/iban/validate": ["iban", "iban validation", "bank account check", "sepa", "payment validation"],
   "/market/snapshot": ["market data", "market briefing", "fear and greed", "crypto snapshot", "no api key"],
+  // Keep "web content" and "retrieve url content" here and on /web/extract: removing them on
+  // 2026-12-22 was followed within a day by both routes leaving Bazaar results they had
+  // held at #1-#6 since September.
   "/web/fetch": ["fetch url", "retrieve url content", "web content", "json api", "http get"],
   "/domain/watch": ["domain monitoring", "dns change alerts", "ssl expiry monitoring", "certificate transparency alerts", "domain hijack detection"],
   "/web/monitor": ["monitor web page for changes", "website change detection", "page change alerts", "diff a web page", "watch a url"],

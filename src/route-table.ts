@@ -3658,13 +3658,13 @@ const routes = {
             text: {
               type: "string",
               description:
-                "The text to classify — a support ticket, email, message, document snippet, etc. Max 10000 words or 50KB.",
+                "The text to classify — a support ticket, email, message, document snippet, etc. Max 10000 words or 50KB, and 15500 tokens including the labels.",
             },
             labels: {
               type: "array",
               items: { type: "string" },
               description:
-                "2-20 candidate category labels to classify the text into. The chosen label(s) are always drawn from this set.",
+                "2-20 candidate category labels (max 200 characters each) to classify the text into. The chosen label(s) are always drawn from this set.",
             },
             multi_label: {
               type: "boolean",
@@ -4551,13 +4551,13 @@ const routes = {
             text: {
               type: "string",
               description:
-                "The text to analyze sentiment for — a review, message, feedback, or any natural-language text. Max 10000 words or 50KB.",
+                "The text to analyze sentiment for — a review, message, feedback, or any natural-language text. Max 3000 tokens (about 2200 words) including aspects.",
             },
             aspects: {
               type: "array",
               items: { type: "string" },
               description:
-                "Optional list of up to 10 aspects for aspect-based sentiment (e.g. [\"price\", \"service\", \"quality\"]). When provided, sentiment toward each named aspect is also returned.",
+                "Optional list of up to 10 aspects (max 100 characters each) for aspect-based sentiment (e.g. [\"price\", \"service\", \"quality\"]). When provided, sentiment toward each named aspect is also returned.",
             },
           },
           required: ["text"],
@@ -4633,12 +4633,12 @@ const routes = {
             text: {
               type: "string",
               description:
-                "Raw text to summarize. Provide exactly one of text or url. Max 10000 words or 50KB.",
+                "Raw text to summarize. Provide exactly one of text or url. Max 8000 tokens (about 6000 words).",
             },
             url: {
               type: "string",
               description:
-                "URL to fetch, extract readable text from, and summarize. Provide exactly one of text or url. The page must yield ≥50 words of extractable paragraph text (fetch capped at 500KB/10s) — thin or JS-rendered pages 400 without charging.",
+                "URL to fetch, extract readable text from, and summarize. Provide exactly one of text or url. The page must yield ≥50 words of extractable paragraph text (fetch capped at 500KB/10s) — thin or JS-rendered pages, and pages over 8000 tokens of text, 400 without charging.",
             },
             max_points: {
               type: "number",
@@ -7241,7 +7241,7 @@ const routes = {
             text: {
               type: "string",
               description:
-                "Caption/post/snippet to classify. Required. Max 10000 words or 50KB.",
+                "Caption/post/snippet to classify. Required. Max 4000 tokens (about 3000 words).",
             },
             posted_at: {
               type: "string",
@@ -9629,7 +9629,10 @@ for (const path of CREDENTIAL_IN_BODY_PATHS) {
   const info = bazaar.info ? { ...bazaar.info } : undefined;
   if (info?.input) {
     const { queryParams, ...restInput } = info.input as Record<string, unknown>;
-    info.input = { ...restInput, method: "POST", body: queryParams ?? (info.input as any).body };
+    // bodyType is what marks this as a BODY declaration. Without it @x402
+    // ≥ 2.29 reads the shape as a query one and advertises these POST routes
+    // to the Bazaar as "GET" (tests/challenge-conformance.test.ts).
+    info.input = { ...restInput, method: "POST", bodyType: "json", body: queryParams ?? (info.input as any).body };
   }
   const schema = bazaar.schema ? { ...bazaar.schema } : undefined;
   const inputSchema = schema?.properties?.input;
@@ -9639,7 +9642,13 @@ for (const path of CREDENTIAL_IN_BODY_PATHS) {
       ...schema!.properties,
       input: {
         ...inputSchema,
-        properties: { ...restProps, method: { type: "string", enum: ["POST"] }, body: qpSchema ?? (inputSchema.properties as any).body },
+        properties: {
+          ...restProps,
+          method: { type: "string", enum: ["POST"] },
+          bodyType: { type: "string", enum: ["json"] },
+          body: qpSchema ?? (inputSchema.properties as any).body,
+        },
+        required: [...new Set([...((inputSchema as any).required ?? []), "bodyType", "body"])],
       },
     };
   }

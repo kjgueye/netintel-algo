@@ -141,43 +141,15 @@ async function lookupIpwhoIs(ip: string, timeoutMs: number): Promise<ProviderOut
   };
 }
 
-// ip-api.com — free (45 req/min), last resort: free tier is HTTP-only.
-async function lookupIpApiCom(ip: string, timeoutMs: number): Promise<ProviderOutcome> {
-  const data = await fetchJson(
-    `http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,message,country,countryCode,region,regionName,city,zip,lat,lon,timezone,isp,org,as,query`,
-    timeoutMs,
-  );
-  if (data.status !== "success" || !data.countryCode) {
-    return { ok: false, reason: data.message || "empty response" };
-  }
-  return {
-    ok: true,
-    fields: {
-      ip: data.query || ip,
-      country: data.country || null,
-      country_code: data.countryCode || null,
-      region: data.region || null,
-      region_name: data.regionName || null,
-      city: data.city || null,
-      zip: data.zip || null,
-      latitude: data.lat ?? null,
-      longitude: data.lon ?? null,
-      timezone: data.timezone || null,
-      isp: data.isp || null,
-      // ip-api has no separate org-name field for the AS; `org` is closest.
-      organization: data.org || data.isp || null,
-      asn: typeof data.as === "string" ? data.as.split(" ")[0] || null : null,
-    },
-  };
-}
-
+// ip-api.com was the third provider until 2026-12-17: its free tier is
+// non-commercial only, and this is a paid product. Do not add it back without
+// their commercial (HTTPS, keyed) plan.
 const PROVIDERS: {
   name: string;
   lookup: (ip: string, timeoutMs: number) => Promise<ProviderOutcome>;
 }[] = [
   { name: "ipapi.co", lookup: lookupIpapiCo },
   { name: "ipwho.is", lookup: lookupIpwhoIs },
-  { name: "ip-api.com", lookup: lookupIpApiCom },
 ];
 
 // --- ipapi.co circuit breaker ---
@@ -191,6 +163,13 @@ let ipapiSkipUntil = 0;
 
 function isIpapiRateLimit(reason: string): boolean {
   return /rate ?limit/i.test(reason);
+}
+
+// A provider saying "over quota / rate-limited" has not answered for this IP:
+// it must never count as a definitive "no data" verdict, or the route charges
+// for an all-null result. It counts like a network failure instead.
+function isQuotaRefusal(reason: string): boolean {
+  return /rate ?limit|limit|quota|too many|exceeded|upgrade/i.test(reason);
 }
 
 // ipapi.co serves its over-quota page as HTML ("Please consider upgrading…"),
@@ -294,8 +273,12 @@ export async function runIpGeo(ip: string): Promise<IpGeoResult> {
     if (provider.name === "ipapi.co" && isIpapiRateLimit(outcome.reason)) {
       ipapiSkipUntil = Date.now() + IPAPI_BREAKER_MS;
     }
-    definitiveRefusals++;
     refusals.push(`${provider.name}: ${outcome.reason}`);
+    if (isQuotaRefusal(outcome.reason)) {
+      lastNetworkError = new Error(`${provider.name}: ${outcome.reason}`);
+      continue;
+    }
+    definitiveRefusals++;
   }
 
   // No provider returned data. If every attempt died at the network level,

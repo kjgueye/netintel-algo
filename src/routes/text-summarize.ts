@@ -5,6 +5,7 @@ import { validateUrl, checkSsrf, ValidationError } from "../utils/validators.js"
 import { safeFetch, FetchProblem } from "../utils/safe-fetch.js";
 import { parseLooseJson } from "../utils/parse-loose-json.js";
 import { signableAccepts } from "../accepts.js";
+import { INPUT_TOKEN_BUDGETS, assertInputBudget } from "../utils/input-budget.js";
 
 export const textSummarizeRouter = Router();
 
@@ -160,6 +161,9 @@ textSummarizeRouter.post("/text-summarize", async (req: Request, res: Response) 
         throw new ValidationError("Input exceeds maximum size (10000 words or 50KB)");
       }
     }
+
+    // Same budget for raw text and URL extracts, still before any LLM call.
+    await assertInputBudget([content], INPUT_TOKEN_BUDGETS.textSummarize);
 
     const originalWordCount = countWords(content);
 

@@ -3,6 +3,7 @@ import { validateUrl, ValidationError } from "../utils/validators.js";
 import { describeFetchFailure } from "../utils/fetch-failure.js";
 import { FetchProblem } from "../utils/safe-fetch.js";
 import { assessSource } from "../utils/source-usability.js";
+import { looksLikePdf } from "../services/pdf-text.js";
 import { timeouts } from "../config.js";
 import { callerKeyFor, pacedFetch, rateLimitedBody, type PacedFetchOutcome } from "../utils/source-pacing.js";
 // pdf-parse ships no type declarations, and its package entrypoint (index.js)
@@ -388,11 +389,19 @@ webExtractRouter.get("/web/extract", async (req: Request, res: Response) => {
     const page = outcome;
 
     const ct = page.contentType.toLowerCase();
-    const looksPdf =
+    // PDF is decided by the BYTES, as /pdf/parse does — never by a ".pdf" URL
+    // or a content-type alone. 2026-12-26: fcc.report/….pdf answered with a
+    // Cloudflare 403 challenge page; the suffix sent it to the PDF parser and
+    // the caller got a 502 "Invalid PDF structure" (reads as OUR fault)
+    // instead of the 422 SOURCE_BLOCKED the challenge deserves.
+    const looksPdf = looksLikePdf(page.bytes);
+    const looksHtml = ct.includes("text/html");
+    // The URL or content-type promised a PDF. Used only to keep an error page
+    // served in its place uncharged (below) — never to pick the parser.
+    const expectedPdf =
       ct.includes("application/pdf") ||
       parsed.pathname.toLowerCase().endsWith(".pdf") ||
       page.finalUrl.toLowerCase().endsWith(".pdf");
-    const looksHtml = ct.includes("text/html");
 
     let contentType: "article" | "pdf" | "other";
     let title: string | null;
@@ -401,7 +410,11 @@ webExtractRouter.get("/web/extract", async (req: Request, res: Response) => {
     if (looksPdf) {
       let parsedPdf: { text?: string; info?: { Title?: string } };
       try {
-        parsedPdf = await pdfParse(page.bytes);
+        // A plain Uint8Array copy, never the Buffer itself: pdf.js 1.10 misreads
+        // Node Buffers and fails real files with "bad XRef entry" (same fix as
+        // extractPdfText in src/services/pdf-text.ts). Until 2026-12-26 every
+        // real PDF sent to this endpoint answered 502.
+        parsedPdf = await pdfParse(new Uint8Array(page.bytes));
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         console.error("Web extract PDF parse failed:", message);
@@ -460,6 +473,24 @@ webExtractRouter.get("/web/extract", async (req: Request, res: Response) => {
         error: unusable.error,
         code: unusable.code,
         ...(unusable.hint ? { hint: unusable.hint } : {}),
+        url: parsed.href,
+        final_url: page.finalUrl,
+        status_code: page.status,
+      });
+      return;
+    }
+
+    // A PDF link that answered with an error page instead of the PDF (e.g.
+    // Springer's 503 "service unavailable" HTML at a .pdf URL): the document
+    // was never delivered, so this stays an uncharged upstream failure — the
+    // same outcome as before PDF detection moved to the bytes, now with the
+    // real reason instead of "PDF parsing failed".
+    if (expectedPdf && !looksPdf && page.status >= 400) {
+      res.status(502).json({
+        error:
+          `The source answered HTTP ${page.status} with ${ct ? `a ${ct.split(";")[0].trim()} page` : "a non-PDF body"} ` +
+          "instead of the PDF, so there was nothing to extract. You were not charged.",
+        code: "UPSTREAM_ERROR",
         url: parsed.href,
         final_url: page.finalUrl,
         status_code: page.status,

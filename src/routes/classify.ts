@@ -4,6 +4,7 @@ import { ValidationError } from "../utils/validators.js";
 import { pickField } from "../utils/field-aliases.js";
 import { parseLooseJson } from "../utils/parse-loose-json.js";
 import { signableAccepts } from "../accepts.js";
+import { INPUT_TOKEN_BUDGETS, MAX_LABEL_CHARS, assertFieldLength, assertInputBudget } from "../utils/input-budget.js";
 import { openaiJsonComplete, OpenAiCallError } from "../services/openai-json.js";
 
 export const classifyRouter = Router();
@@ -69,6 +70,7 @@ classifyRouter.post("/classify", async (req: Request, res: Response) => {
     ) {
       throw new ValidationError("labels must be an array of 2-20 non-empty category strings");
     }
+    for (const label of labels) assertFieldLength(label, MAX_LABEL_CHARS, "each label");
 
     const multiLabel = multi_label === true;
 
@@ -78,6 +80,7 @@ classifyRouter.post("/classify", async (req: Request, res: Response) => {
     if (wordCount > MAX_WORDS || byteCount > MAX_BYTES) {
       throw new ValidationError("Input exceeds maximum size (10000 words or 50KB)");
     }
+    await assertInputBudget([text, ...labels], INPUT_TOKEN_BUDGETS.classify);
 
     const labelList = labels.join(", ");
     const instructions = multiLabel

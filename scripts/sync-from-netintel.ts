@@ -40,6 +40,7 @@ const DIRS = [
   { from: "routes", to: "routes" },
   { from: "utils", to: "utils" },
   { from: "services", to: "services" },
+  { from: "data", to: "data" }, // static tables routes import (e.g. Japan holidays)
 ];
 
 // Single files copied verbatim: <NetIntel src>/<from> -> <this repo>/src/<to>

@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { checkSsrf, ValidationError } from "../utils/validators.js";
 import { timeouts } from "../config.js";
 import { pickField } from "../utils/field-aliases.js";
+import { japanOfficialHolidays, JAPAN_OFFICIAL_YEARS } from "../data/japan-holidays.js";
 
 export const holidaysRouter = Router();
 
@@ -126,35 +127,67 @@ holidaysRouter.get("/holidays/check", async (req: Request, res: Response) => {
       }
     }
 
-    // Fetch holidays from Nager.Date API
-    const url = `https://date.nager.at/api/v3/PublicHolidays/${year}/${cc}`;
-    await checkSsrf(new URL(url).hostname);
+    // Japan: answer from the Cabinet Office table for the years it covers.
+    // Nager.Date's JP list misses citizens' and substitute holidays
+    // (src/data/japan-holidays.ts says which), so it is not consulted there.
+    const jpOfficial = cc === "JP" ? japanOfficialHolidays(year) : null;
+    const findings: Array<{ rule: string; label: string; impact: number; detail: string }> = [];
 
-    const response = await fetch(url, {
-      signal: AbortSignal.timeout(timeouts.holidays),
-    });
+    let rawHolidays: HolidayRaw[];
+    if (jpOfficial) {
+      rawHolidays = jpOfficial.map((h) => ({
+        date: h.date,
+        localName: h.localName,
+        name: h.name,
+        countryCode: "JP",
+        fixed: false,
+        global: true,
+        counties: null,
+        launchYear: null,
+        types: ["Public"],
+      }));
+    } else {
+      // Fetch holidays from Nager.Date API
+      const url = `https://date.nager.at/api/v3/PublicHolidays/${year}/${cc}`;
+      await checkSsrf(new URL(url).hostname);
 
-    if (response.status === 404) {
-      res.status(400).json({ error: `Country not supported: ${cc}` });
-      return;
-    }
-
-    if (!response.ok) {
-      const score = 40;
-      res.json({
-        country_code: cc,
-        year,
-        total_holidays: 0,
-        holidays: [],
-        date_check: null,
-        score,
-        grade: calculateGrade(score),
-        findings: [{ rule: "api_error", label: "API error", impact: -60, detail: `Nager.Date API returned HTTP ${response.status}` }],
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(timeouts.holidays),
       });
-      return;
-    }
 
-    const rawHolidays: HolidayRaw[] = await response.json() as HolidayRaw[];
+      if (response.status === 404) {
+        res.status(400).json({ error: `Country not supported: ${cc}` });
+        return;
+      }
+
+      if (!response.ok) {
+        const score = 40;
+        res.json({
+          country_code: cc,
+          year,
+          total_holidays: 0,
+          holidays: [],
+          date_check: null,
+          score,
+          grade: calculateGrade(score),
+          findings: [{ rule: "api_error", label: "API error", impact: -60, detail: `Nager.Date API returned HTTP ${response.status}` }],
+        });
+        return;
+      }
+
+      rawHolidays = await response.json() as HolidayRaw[];
+
+      if (cc === "JP") {
+        const lo = Math.min(...JAPAN_OFFICIAL_YEARS);
+        const hi = Math.max(...JAPAN_OFFICIAL_YEARS);
+        findings.push({
+          rule: "jp_unverified_year",
+          label: "Not checked against the official list",
+          impact: 0,
+          detail: `Japan ${year} comes from Nager.Date, which can miss substitute (振替休日) and citizens' (国民の休日) holidays. NetIntel serves the Cabinet Office list for ${lo}–${hi}.`,
+        });
+      }
+    }
 
     const holidays: HolidayEntry[] = rawHolidays.map((h) => ({
       date: h.date,
@@ -197,7 +230,7 @@ holidaysRouter.get("/holidays/check", async (req: Request, res: Response) => {
       date_check: dateCheck,
       score: 100,
       grade: "A",
-      findings: [],
+      findings,
     });
   } catch (err) {
     if (err instanceof ValidationError) {
