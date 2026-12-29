@@ -4,4 +4,4 @@ NetIntel (Base) repo; src/route-table.ts is generated from its src/index.ts.
 Do not hand-edit them — edits belong in src/config.ts, src/accepts.ts or
 src/index.ts, or upstream in NetIntel. Regenerate with: npm run sync:from-netintel
 
-netintel-commit: 06080eb88aef28601bb2ce78a2fb3430d92c0353
+netintel-commit: 03506e08b015cb735c00ecb8ad9ebd3ce38da744

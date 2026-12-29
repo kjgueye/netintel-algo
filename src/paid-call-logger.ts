@@ -208,7 +208,7 @@ export function buildMeta(req: Request, res: Response): Record<string, unknown> 
   // Request + response payload capture (ALL rows). Stores real customer input
   // by design (quality audits read it); secret-looking keys are redacted at
   // every depth and every field is size-capped.
-  try {
+  if (!skipsBodyCapture(req)) try {
     const ct = req.header("content-type");
     if (ct) meta.req_content_type = ct;
 
@@ -241,6 +241,20 @@ export function buildMeta(req: Request, res: Response): Record<string, unknown> 
 }
 
 // --- Payload redaction (verbatim from NetIntel src/paid-call-logger.ts) -------
+
+// Routes whose bodies are never stored: a firewall rule set maps the customer's
+// network. Same list as NetIntel's paid-call-logger.ts, which is not synced here.
+const NO_BODY_CAPTURE = new Set(["/firewall-rules/check"]);
+
+export function skipsBodyCapture(req: { originalUrl?: string; path?: string }): boolean {
+  let path = (req.originalUrl ?? req.path ?? "").split("?")[0];
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    /* keep the raw path */
+  }
+  return NO_BODY_CAPTURE.has(path.toLowerCase().replace(/\/+$/, ""));
+}
 
 // Max captured size for request/response bodies; query strings stay at 1 KB.
 const BODY_CAP = 8000;

@@ -104,6 +104,7 @@ import { marketSnapshotRouter } from "./routes/market-snapshot.js";
 import { convertRouter } from "./routes/convert.js";
 import { moneyParseRouter } from "./routes/money-parse.js";
 import { jsonRepairRouter } from "./routes/json-repair.js";
+import { firewallRulesRouter } from "./routes/firewall-rules.js";
 import { schemaValidateRouter } from "./routes/schema-validate.js";
 import { schemaMapRouter } from "./routes/schema-map.js";
 import { calendarIcsRouter } from "./routes/calendar-ics.js";
@@ -6978,6 +6979,114 @@ const routes = {
       }),
     },
   },
+  "POST /firewall-rules/check": {
+    accepts: paidAccepts(pricing.firewallRules),
+    description:
+      "Check a firewall rule change before applying it. Send before and after rules for a Cisco ACL, AWS security group or network ACL, Google Cloud VPC firewall, or Azure NSG. Returns exactly what traffic the change opens or blocks and which rule does it, sensitive ports such as SSH or RDP exposed to the internet, and rules that never take effect. Send only `after` to audit one rule set. If a rule cannot be read, returns cannot_tell at no charge.",
+    mimeType: "application/json",
+    extensions: {
+      ...declareDiscoveryExtension({
+        inputSchema: {
+          type: "object",
+          properties: {
+            format: {
+              type: "string",
+              enum: ["cisco-acl", "aws-security-group", "aws-network-acl", "gcp-firewall", "azure-nsg"],
+              description: "Type of rule set. Detected from the content if omitted.",
+            },
+            before: {
+              description:
+                "Rules in place now. Cisco: the ACL as text. Cloud: the JSON from `aws ec2 describe-security-groups`, `aws ec2 describe-network-acls`, `gcloud compute firewall-rules list --format=json` or `az network nsg show`. Omit to audit `after` alone.",
+            },
+            after: { description: "Proposed rules, in the same form as `before`." },
+            direction: {
+              type: "string",
+              enum: ["inbound", "outbound", "both"],
+              description: "Cloud formats only. Default both.",
+            },
+            vnet_cidrs: {
+              type: "array",
+              items: { type: "string" },
+              description: "Required for azure-nsg: the VNet address space plus peered and on-premises ranges, e.g. [\"10.0.0.0/16\"].",
+            },
+            target_tags: {
+              type: "array",
+              items: { type: "string" },
+              description: "gcp-firewall: network tags and service account of the VM being checked. Required if any rule has targets.",
+            },
+          },
+          required: ["after"],
+        },
+        input: {
+          format: "cisco-acl",
+          before: "permit tcp 10.1.0.0 0.0.255.255 host 10.9.0.5 eq 443\ndeny ip any any",
+          after: "permit tcp any host 10.9.0.5 eq 22\npermit tcp 10.1.0.0 0.0.255.255 host 10.9.0.5 eq 443\ndeny ip any any",
+        },
+        bodyType: "json",
+        output: {
+          schema: {
+            type: "object",
+            properties: {
+              format: { type: "string" },
+              directions_checked: { type: "array" },
+              verdict: { type: "string" },
+              summary: { type: "string" },
+              opened: { type: "array" },
+              opened_count: { type: "number" },
+              blocked: { type: "array" },
+              blocked_count: { type: "number" },
+              internet_exposed: { type: "array" },
+              unused_rules: { type: "array" },
+              unused_rules_count: { type: "number" },
+              rules_read: { type: "object" },
+              assumptions: { type: "array" },
+            },
+          },
+          example: {
+            "format": "cisco-acl",
+            "directions_checked": [
+              "as applied"
+            ],
+            "verdict": "opens_traffic",
+            "summary": "Opens traffic that was blocked before (1 range). SSH (22/tcp) becomes reachable from a large part of the internet, if this ACL faces it.",
+            "opened": [
+              {
+                "direction": "as applied",
+                "protocol": "tcp",
+                "source": "0.0.0.0/0",
+                "source_port": "any",
+                "destination": "10.9.0.5",
+                "destination_port": "22",
+                "connections": "all",
+                "allowed_by": "line 1"
+              }
+            ],
+            "opened_count": 1,
+            "blocked": [],
+            "blocked_count": 0,
+            "internet_exposed": [
+              {
+                "service": "SSH",
+                "port": "22/tcp",
+                "rule": "line 1",
+                "new": true
+              }
+            ],
+            "unused_rules": [],
+            "unused_rules_count": 0,
+            "rules_read": {
+              "before": 2,
+              "after": 3
+            },
+            "assumptions": [
+              "Checks the ACL text only. It does not know which interface or direction the ACL is applied to.",
+              "Non-first fragments are not modelled."
+            ]
+          },
+        },
+      }),
+    },
+  },
   "POST /schema/validate": {
     accepts: paidAccepts(pricing.schemaValidate),
     description:
@@ -9663,4 +9772,4 @@ applyServiceMetadata(routes);
 export { routes };
 
 /** Every route router, in NetIntel's declaration order. */
-export const routers = [dnsRouter, sslRouter, sslCertQuickRouter, subnetRouter, redirectRouter, securityHeadersRouter, emailAuthRouter, cloudFingerprintRouter, schemaParseRouter, classifyRouter, messagesRouter, aiImageAssetsRouter, openaiGpt4oRouter, openaiGpt41Router, openaiGpt41MiniRouter, openaiGpt4oMiniRouter, openaiGpt55Router, openaiGpt54Router, openaiGpt54MiniRouter, openaiGpt54NanoRouter, openaiGpt51Router, v1OpenAiCompatRouter, v1EmbeddingsRouter, embeddingsLocalRouter, semanticRankRouter, openaiGpt52Router, openaiGpt56SolRouter, openaiGpt56TerraRouter, openaiGpt56LunaRouter, contentModerateRouter, entityExtractRouter, extractAddressRouter, extractContactRouter, extractInvoiceRouter, pdfParseRouter, extractResumeRouter, extractTableRouter, markdownCleanRouter, normalizeJsonRouter, textToJsonRouter, sentimentRouter, textSummarizeRouter, textChunkRouter, textStatsRouter, translateLongRouter, translateShortRouter, translateStructuredRouter, translateBatchRouter, asnLookupRouter, whoisRdapRouter, certTransparencyRouter, dnsPropagationRouter, dnssecRouter, ipBlacklistRouter, techFingerprintRouter, breachCheckRouter, domainAvailabilityRouter, emailIntelRouter, emailVerifyRouter, leadCheckRouter, ogScraperRouter, pageExtractRouter, webExtractRouter, webFetchRouter, webMonitorRouter, domainWatchRouter, exaSearchRouter, exaContentsRouter, exaAnswerRouter, phoneIntelRouter, robotsTxtRouter, rssParserRouter, usernameCheckRouter, waybackRouter, ipReputationRouter, cronParserRouter, currencyExchangeRouter, cryptoMarketRouter, gasPriceRouter, cryptoPriceRouter, cryptoOhlcRouter, currencyBatchRouter, currencyHistoryRouter, tokenInfoRouter, walletBalanceRouter, walletIntelRouter, ibanValidateRouter, marketSnapshotRouter, convertRouter, moneyParseRouter, jsonRepairRouter, schemaValidateRouter, schemaMapRouter, calendarIcsRouter, eventClassifyRouter, eventExtractRouter, githubIntelRouter, holidaysRouter, ipGeoRouter, weatherCurrentRouter, weatherForecastRouter, predictionMarketsRouter, predictionMarketRouter, jwtInspectorRouter, langDetectRouter, npmIntelRouter, sitemapParserRouter, urlSafetyRouter, bulkDomainRouter, domainAgeRouter, domainAppraiseRouter, domainReportRouter, ipRiskRouter, nameGenRouter, tldPriceRouter, typosquatRouter, domainDueDiligenceRouter, domainReportFullRouter, emailReportFullRouter, ipReportFullRouter, urlSafetyFullRouter, domainVendorRiskRouter, domainVetRouter];
+export const routers = [dnsRouter, sslRouter, sslCertQuickRouter, subnetRouter, redirectRouter, securityHeadersRouter, emailAuthRouter, cloudFingerprintRouter, schemaParseRouter, classifyRouter, messagesRouter, aiImageAssetsRouter, openaiGpt4oRouter, openaiGpt41Router, openaiGpt41MiniRouter, openaiGpt4oMiniRouter, openaiGpt55Router, openaiGpt54Router, openaiGpt54MiniRouter, openaiGpt54NanoRouter, openaiGpt51Router, v1OpenAiCompatRouter, v1EmbeddingsRouter, embeddingsLocalRouter, semanticRankRouter, openaiGpt52Router, openaiGpt56SolRouter, openaiGpt56TerraRouter, openaiGpt56LunaRouter, contentModerateRouter, entityExtractRouter, extractAddressRouter, extractContactRouter, extractInvoiceRouter, pdfParseRouter, extractResumeRouter, extractTableRouter, markdownCleanRouter, normalizeJsonRouter, textToJsonRouter, sentimentRouter, textSummarizeRouter, textChunkRouter, textStatsRouter, translateLongRouter, translateShortRouter, translateStructuredRouter, translateBatchRouter, asnLookupRouter, whoisRdapRouter, certTransparencyRouter, dnsPropagationRouter, dnssecRouter, ipBlacklistRouter, techFingerprintRouter, breachCheckRouter, domainAvailabilityRouter, emailIntelRouter, emailVerifyRouter, leadCheckRouter, ogScraperRouter, pageExtractRouter, webExtractRouter, webFetchRouter, webMonitorRouter, domainWatchRouter, exaSearchRouter, exaContentsRouter, exaAnswerRouter, phoneIntelRouter, robotsTxtRouter, rssParserRouter, usernameCheckRouter, waybackRouter, ipReputationRouter, cronParserRouter, currencyExchangeRouter, cryptoMarketRouter, gasPriceRouter, cryptoPriceRouter, cryptoOhlcRouter, currencyBatchRouter, currencyHistoryRouter, tokenInfoRouter, walletBalanceRouter, walletIntelRouter, ibanValidateRouter, marketSnapshotRouter, convertRouter, moneyParseRouter, jsonRepairRouter, firewallRulesRouter, schemaValidateRouter, schemaMapRouter, calendarIcsRouter, eventClassifyRouter, eventExtractRouter, githubIntelRouter, holidaysRouter, ipGeoRouter, weatherCurrentRouter, weatherForecastRouter, predictionMarketsRouter, predictionMarketRouter, jwtInspectorRouter, langDetectRouter, npmIntelRouter, sitemapParserRouter, urlSafetyRouter, bulkDomainRouter, domainAgeRouter, domainAppraiseRouter, domainReportRouter, ipRiskRouter, nameGenRouter, tldPriceRouter, typosquatRouter, domainDueDiligenceRouter, domainReportFullRouter, emailReportFullRouter, ipReportFullRouter, urlSafetyFullRouter, domainVendorRiskRouter, domainVetRouter];

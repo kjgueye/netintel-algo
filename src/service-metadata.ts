@@ -52,6 +52,7 @@ export const TAG_OVERRIDES: Record<string, string[]> = {
   "/text-to-json": ["text to json", "structured extraction", "json schema", "data extraction", "llm"],
   "/normalize/json": ["json normalization", "data cleaning", "schema mapping", "text to json", "llm"],
   "/json/repair": ["json repair", "fix json", "malformed json", "data cleaning", "json parser"],
+  "/firewall-rules/check": ["firewall rules", "security group", "cisco acl", "azure nsg", "gcp firewall"],
   "/schema/validate": ["json schema", "validation", "data quality", "json parser", "schema check"],
   "/schema/map": ["schema mapping", "data transformation", "field mapping", "json schema", "etl"],
   "/markdown/clean": ["html to markdown", "content extraction", "markdown", "text cleaning", "web content"],
