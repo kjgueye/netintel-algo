@@ -104,6 +104,7 @@ import { marketSnapshotRouter } from "./routes/market-snapshot.js";
 import { convertRouter } from "./routes/convert.js";
 import { moneyParseRouter } from "./routes/money-parse.js";
 import { jsonRepairRouter } from "./routes/json-repair.js";
+import { firewallRulesRouter } from "./routes/firewall-rules.js";
 import { schemaValidateRouter } from "./routes/schema-validate.js";
 import { schemaMapRouter } from "./routes/schema-map.js";
 import { calendarIcsRouter } from "./routes/calendar-ics.js";
@@ -3658,13 +3659,13 @@ const routes = {
             text: {
               type: "string",
               description:
-                "The text to classify — a support ticket, email, message, document snippet, etc. Max 10000 words or 50KB.",
+                "The text to classify — a support ticket, email, message, document snippet, etc. Max 10000 words or 50KB, and 15500 tokens including the labels.",
             },
             labels: {
               type: "array",
               items: { type: "string" },
               description:
-                "2-20 candidate category labels to classify the text into. The chosen label(s) are always drawn from this set.",
+                "2-20 candidate category labels (max 200 characters each) to classify the text into. The chosen label(s) are always drawn from this set.",
             },
             multi_label: {
               type: "boolean",
@@ -4551,13 +4552,13 @@ const routes = {
             text: {
               type: "string",
               description:
-                "The text to analyze sentiment for — a review, message, feedback, or any natural-language text. Max 10000 words or 50KB.",
+                "The text to analyze sentiment for — a review, message, feedback, or any natural-language text. Max 3000 tokens (about 2200 words) including aspects.",
             },
             aspects: {
               type: "array",
               items: { type: "string" },
               description:
-                "Optional list of up to 10 aspects for aspect-based sentiment (e.g. [\"price\", \"service\", \"quality\"]). When provided, sentiment toward each named aspect is also returned.",
+                "Optional list of up to 10 aspects (max 100 characters each) for aspect-based sentiment (e.g. [\"price\", \"service\", \"quality\"]). When provided, sentiment toward each named aspect is also returned.",
             },
           },
           required: ["text"],
@@ -4633,12 +4634,12 @@ const routes = {
             text: {
               type: "string",
               description:
-                "Raw text to summarize. Provide exactly one of text or url. Max 10000 words or 50KB.",
+                "Raw text to summarize. Provide exactly one of text or url. Max 8000 tokens (about 6000 words).",
             },
             url: {
               type: "string",
               description:
-                "URL to fetch, extract readable text from, and summarize. Provide exactly one of text or url. The page must yield ≥50 words of extractable paragraph text (fetch capped at 500KB/10s) — thin or JS-rendered pages 400 without charging.",
+                "URL to fetch, extract readable text from, and summarize. Provide exactly one of text or url. The page must yield ≥50 words of extractable paragraph text (fetch capped at 500KB/10s) — thin or JS-rendered pages, and pages over 8000 tokens of text, 400 without charging.",
             },
             max_points: {
               type: "number",
@@ -6978,6 +6979,114 @@ const routes = {
       }),
     },
   },
+  "POST /firewall-rules/check": {
+    accepts: paidAccepts(pricing.firewallRules),
+    description:
+      "Check a firewall rule change before applying it. Send before and after rules for a Cisco ACL, AWS security group or network ACL, Google Cloud VPC firewall, or Azure NSG. Returns exactly what traffic the change opens or blocks and which rule does it, sensitive ports such as SSH or RDP exposed to the internet, and rules that never take effect. Send only `after` to audit one rule set. If a rule cannot be read, returns cannot_tell at no charge.",
+    mimeType: "application/json",
+    extensions: {
+      ...declareDiscoveryExtension({
+        inputSchema: {
+          type: "object",
+          properties: {
+            format: {
+              type: "string",
+              enum: ["cisco-acl", "aws-security-group", "aws-network-acl", "gcp-firewall", "azure-nsg"],
+              description: "Type of rule set. Detected from the content if omitted.",
+            },
+            before: {
+              description:
+                "Rules in place now. Cisco: the ACL as text. Cloud: the JSON from `aws ec2 describe-security-groups`, `aws ec2 describe-network-acls`, `gcloud compute firewall-rules list --format=json` or `az network nsg show`. Omit to audit `after` alone.",
+            },
+            after: { description: "Proposed rules, in the same form as `before`." },
+            direction: {
+              type: "string",
+              enum: ["inbound", "outbound", "both"],
+              description: "Cloud formats only. Default both.",
+            },
+            vnet_cidrs: {
+              type: "array",
+              items: { type: "string" },
+              description: "Required for azure-nsg: the VNet address space plus peered and on-premises ranges, e.g. [\"10.0.0.0/16\"].",
+            },
+            target_tags: {
+              type: "array",
+              items: { type: "string" },
+              description: "gcp-firewall: network tags and service account of the VM being checked. Required if any rule has targets.",
+            },
+          },
+          required: ["after"],
+        },
+        input: {
+          format: "cisco-acl",
+          before: "permit tcp 10.1.0.0 0.0.255.255 host 10.9.0.5 eq 443\ndeny ip any any",
+          after: "permit tcp any host 10.9.0.5 eq 22\npermit tcp 10.1.0.0 0.0.255.255 host 10.9.0.5 eq 443\ndeny ip any any",
+        },
+        bodyType: "json",
+        output: {
+          schema: {
+            type: "object",
+            properties: {
+              format: { type: "string" },
+              directions_checked: { type: "array" },
+              verdict: { type: "string" },
+              summary: { type: "string" },
+              opened: { type: "array" },
+              opened_count: { type: "number" },
+              blocked: { type: "array" },
+              blocked_count: { type: "number" },
+              internet_exposed: { type: "array" },
+              unused_rules: { type: "array" },
+              unused_rules_count: { type: "number" },
+              rules_read: { type: "object" },
+              assumptions: { type: "array" },
+            },
+          },
+          example: {
+            "format": "cisco-acl",
+            "directions_checked": [
+              "as applied"
+            ],
+            "verdict": "opens_traffic",
+            "summary": "Opens traffic that was blocked before (1 range). SSH (22/tcp) becomes reachable from a large part of the internet, if this ACL faces it.",
+            "opened": [
+              {
+                "direction": "as applied",
+                "protocol": "tcp",
+                "source": "0.0.0.0/0",
+                "source_port": "any",
+                "destination": "10.9.0.5",
+                "destination_port": "22",
+                "connections": "all",
+                "allowed_by": "line 1"
+              }
+            ],
+            "opened_count": 1,
+            "blocked": [],
+            "blocked_count": 0,
+            "internet_exposed": [
+              {
+                "service": "SSH",
+                "port": "22/tcp",
+                "rule": "line 1",
+                "new": true
+              }
+            ],
+            "unused_rules": [],
+            "unused_rules_count": 0,
+            "rules_read": {
+              "before": 2,
+              "after": 3
+            },
+            "assumptions": [
+              "Checks the ACL text only. It does not know which interface or direction the ACL is applied to.",
+              "Non-first fragments are not modelled."
+            ]
+          },
+        },
+      }),
+    },
+  },
   "POST /schema/validate": {
     accepts: paidAccepts(pricing.schemaValidate),
     description:
@@ -7241,7 +7350,7 @@ const routes = {
             text: {
               type: "string",
               description:
-                "Caption/post/snippet to classify. Required. Max 10000 words or 50KB.",
+                "Caption/post/snippet to classify. Required. Max 4000 tokens (about 3000 words).",
             },
             posted_at: {
               type: "string",
@@ -9629,7 +9738,10 @@ for (const path of CREDENTIAL_IN_BODY_PATHS) {
   const info = bazaar.info ? { ...bazaar.info } : undefined;
   if (info?.input) {
     const { queryParams, ...restInput } = info.input as Record<string, unknown>;
-    info.input = { ...restInput, method: "POST", body: queryParams ?? (info.input as any).body };
+    // bodyType is what marks this as a BODY declaration. Without it @x402
+    // ≥ 2.29 reads the shape as a query one and advertises these POST routes
+    // to the Bazaar as "GET" (tests/challenge-conformance.test.ts).
+    info.input = { ...restInput, method: "POST", bodyType: "json", body: queryParams ?? (info.input as any).body };
   }
   const schema = bazaar.schema ? { ...bazaar.schema } : undefined;
   const inputSchema = schema?.properties?.input;
@@ -9639,7 +9751,13 @@ for (const path of CREDENTIAL_IN_BODY_PATHS) {
       ...schema!.properties,
       input: {
         ...inputSchema,
-        properties: { ...restProps, method: { type: "string", enum: ["POST"] }, body: qpSchema ?? (inputSchema.properties as any).body },
+        properties: {
+          ...restProps,
+          method: { type: "string", enum: ["POST"] },
+          bodyType: { type: "string", enum: ["json"] },
+          body: qpSchema ?? (inputSchema.properties as any).body,
+        },
+        required: [...new Set([...((inputSchema as any).required ?? []), "bodyType", "body"])],
       },
     };
   }
@@ -9654,4 +9772,4 @@ applyServiceMetadata(routes);
 export { routes };
 
 /** Every route router, in NetIntel's declaration order. */
-export const routers = [dnsRouter, sslRouter, sslCertQuickRouter, subnetRouter, redirectRouter, securityHeadersRouter, emailAuthRouter, cloudFingerprintRouter, schemaParseRouter, classifyRouter, messagesRouter, aiImageAssetsRouter, openaiGpt4oRouter, openaiGpt41Router, openaiGpt41MiniRouter, openaiGpt4oMiniRouter, openaiGpt55Router, openaiGpt54Router, openaiGpt54MiniRouter, openaiGpt54NanoRouter, openaiGpt51Router, v1OpenAiCompatRouter, v1EmbeddingsRouter, embeddingsLocalRouter, semanticRankRouter, openaiGpt52Router, openaiGpt56SolRouter, openaiGpt56TerraRouter, openaiGpt56LunaRouter, contentModerateRouter, entityExtractRouter, extractAddressRouter, extractContactRouter, extractInvoiceRouter, pdfParseRouter, extractResumeRouter, extractTableRouter, markdownCleanRouter, normalizeJsonRouter, textToJsonRouter, sentimentRouter, textSummarizeRouter, textChunkRouter, textStatsRouter, translateLongRouter, translateShortRouter, translateStructuredRouter, translateBatchRouter, asnLookupRouter, whoisRdapRouter, certTransparencyRouter, dnsPropagationRouter, dnssecRouter, ipBlacklistRouter, techFingerprintRouter, breachCheckRouter, domainAvailabilityRouter, emailIntelRouter, emailVerifyRouter, leadCheckRouter, ogScraperRouter, pageExtractRouter, webExtractRouter, webFetchRouter, webMonitorRouter, domainWatchRouter, exaSearchRouter, exaContentsRouter, exaAnswerRouter, phoneIntelRouter, robotsTxtRouter, rssParserRouter, usernameCheckRouter, waybackRouter, ipReputationRouter, cronParserRouter, currencyExchangeRouter, cryptoMarketRouter, gasPriceRouter, cryptoPriceRouter, cryptoOhlcRouter, currencyBatchRouter, currencyHistoryRouter, tokenInfoRouter, walletBalanceRouter, walletIntelRouter, ibanValidateRouter, marketSnapshotRouter, convertRouter, moneyParseRouter, jsonRepairRouter, schemaValidateRouter, schemaMapRouter, calendarIcsRouter, eventClassifyRouter, eventExtractRouter, githubIntelRouter, holidaysRouter, ipGeoRouter, weatherCurrentRouter, weatherForecastRouter, predictionMarketsRouter, predictionMarketRouter, jwtInspectorRouter, langDetectRouter, npmIntelRouter, sitemapParserRouter, urlSafetyRouter, bulkDomainRouter, domainAgeRouter, domainAppraiseRouter, domainReportRouter, ipRiskRouter, nameGenRouter, tldPriceRouter, typosquatRouter, domainDueDiligenceRouter, domainReportFullRouter, emailReportFullRouter, ipReportFullRouter, urlSafetyFullRouter, domainVendorRiskRouter, domainVetRouter];
+export const routers = [dnsRouter, sslRouter, sslCertQuickRouter, subnetRouter, redirectRouter, securityHeadersRouter, emailAuthRouter, cloudFingerprintRouter, schemaParseRouter, classifyRouter, messagesRouter, aiImageAssetsRouter, openaiGpt4oRouter, openaiGpt41Router, openaiGpt41MiniRouter, openaiGpt4oMiniRouter, openaiGpt55Router, openaiGpt54Router, openaiGpt54MiniRouter, openaiGpt54NanoRouter, openaiGpt51Router, v1OpenAiCompatRouter, v1EmbeddingsRouter, embeddingsLocalRouter, semanticRankRouter, openaiGpt52Router, openaiGpt56SolRouter, openaiGpt56TerraRouter, openaiGpt56LunaRouter, contentModerateRouter, entityExtractRouter, extractAddressRouter, extractContactRouter, extractInvoiceRouter, pdfParseRouter, extractResumeRouter, extractTableRouter, markdownCleanRouter, normalizeJsonRouter, textToJsonRouter, sentimentRouter, textSummarizeRouter, textChunkRouter, textStatsRouter, translateLongRouter, translateShortRouter, translateStructuredRouter, translateBatchRouter, asnLookupRouter, whoisRdapRouter, certTransparencyRouter, dnsPropagationRouter, dnssecRouter, ipBlacklistRouter, techFingerprintRouter, breachCheckRouter, domainAvailabilityRouter, emailIntelRouter, emailVerifyRouter, leadCheckRouter, ogScraperRouter, pageExtractRouter, webExtractRouter, webFetchRouter, webMonitorRouter, domainWatchRouter, exaSearchRouter, exaContentsRouter, exaAnswerRouter, phoneIntelRouter, robotsTxtRouter, rssParserRouter, usernameCheckRouter, waybackRouter, ipReputationRouter, cronParserRouter, currencyExchangeRouter, cryptoMarketRouter, gasPriceRouter, cryptoPriceRouter, cryptoOhlcRouter, currencyBatchRouter, currencyHistoryRouter, tokenInfoRouter, walletBalanceRouter, walletIntelRouter, ibanValidateRouter, marketSnapshotRouter, convertRouter, moneyParseRouter, jsonRepairRouter, firewallRulesRouter, schemaValidateRouter, schemaMapRouter, calendarIcsRouter, eventClassifyRouter, eventExtractRouter, githubIntelRouter, holidaysRouter, ipGeoRouter, weatherCurrentRouter, weatherForecastRouter, predictionMarketsRouter, predictionMarketRouter, jwtInspectorRouter, langDetectRouter, npmIntelRouter, sitemapParserRouter, urlSafetyRouter, bulkDomainRouter, domainAgeRouter, domainAppraiseRouter, domainReportRouter, ipRiskRouter, nameGenRouter, tldPriceRouter, typosquatRouter, domainDueDiligenceRouter, domainReportFullRouter, emailReportFullRouter, ipReportFullRouter, urlSafetyFullRouter, domainVendorRiskRouter, domainVetRouter];

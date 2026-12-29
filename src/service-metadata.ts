@@ -52,6 +52,7 @@ export const TAG_OVERRIDES: Record<string, string[]> = {
   "/text-to-json": ["text to json", "structured extraction", "json schema", "data extraction", "llm"],
   "/normalize/json": ["json normalization", "data cleaning", "schema mapping", "text to json", "llm"],
   "/json/repair": ["json repair", "fix json", "malformed json", "data cleaning", "json parser"],
+  "/firewall-rules/check": ["firewall rules", "security group", "cisco acl", "azure nsg", "gcp firewall"],
   "/schema/validate": ["json schema", "validation", "data quality", "json parser", "schema check"],
   "/schema/map": ["schema mapping", "data transformation", "field mapping", "json schema", "etl"],
   "/markdown/clean": ["html to markdown", "content extraction", "markdown", "text cleaning", "web content"],
@@ -68,6 +69,9 @@ export const TAG_OVERRIDES: Record<string, string[]> = {
   "/wallet/intel": ["wallet intel", "wallet risk", "counterparty check", "wallet age", "trust score"],
   "/iban/validate": ["iban", "iban validation", "bank account check", "sepa", "payment validation"],
   "/market/snapshot": ["market data", "market briefing", "fear and greed", "crypto snapshot", "no api key"],
+  // Keep "web content" and "retrieve url content" here and on /web/extract: removing them on
+  // 2026-12-22 was followed within a day by both routes leaving Bazaar results they had
+  // held at #1-#6 since September.
   "/web/fetch": ["fetch url", "retrieve url content", "web content", "json api", "http get"],
   "/domain/watch": ["domain monitoring", "dns change alerts", "ssl expiry monitoring", "certificate transparency alerts", "domain hijack detection"],
   "/web/monitor": ["monitor web page for changes", "website change detection", "page change alerts", "diff a web page", "watch a url"],

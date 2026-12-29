@@ -329,6 +329,8 @@ export const pricing = {
   // neither normalize-json ($0.05, maps to a target shape) nor schema-parse
   // ($0.10, extracts from prose). Nothing cheaper offers a validation verdict.
   schemaValidate: "$0.02",
+  // Deterministic, no upstream cost. $0.02 is where comparable catalog checkers sit.
+  firewallRules: "$0.02",
   // Reshaping data between systems. Priced ABOVE its two siblings (jsonRepair /
   // schemaValidate, $0.02 — they fix or judge one document) and BELOW
   // normalize-json ($0.05, LLM on every call): mapping resolves most fields

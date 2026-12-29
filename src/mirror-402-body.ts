@@ -10,6 +10,9 @@ import type { NextFunction, Request, Response } from "express";
 // 2026-07-19: "28 endpoints keep accepts[] only in the header"; really all of
 // them). Decoding the middleware's own envelope into the body keeps one
 // source of truth — no drift, both transports served.
+//
+// Since 2.29 the SDK's body is `{ "error": "<reason>" }` instead of `{}` — still
+// no accepts[]. bareSdkError() treats that shape as the empty body it replaced.
 // The CDP facilitator reports an on-chain revert at settlement as
 // "invalid_payload: contract call failed: unable to call contract: execution
 // reverted" — and the middleware passes that string straight to the payer. It
@@ -99,6 +102,18 @@ function clarifySettlementRevert(body: Record<string, unknown>): Record<string, 
   };
 }
 
+/**
+ * The reason string when `body` is the SDK's own error-only 402 body (exactly
+ * one key, `error`), else undefined. Our hand-rolled 402s always carry more
+ * than that (accepts[], x402Version…), so they never match.
+ */
+function bareSdkError(body: unknown): string | undefined {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return undefined;
+  const keys = Object.keys(body);
+  const error = (body as { error?: unknown }).error;
+  return keys.length === 1 && typeof error === "string" ? error : undefined;
+}
+
 export function mirror402Body(_req: Request, res: Response, next: NextFunction): void {
   // Turn an empty 402 body into something a body-reading client can act on:
   // prefer decoding the middleware's own payment-required envelope; when there
@@ -113,7 +128,10 @@ export function mirror402Body(_req: Request, res: Response, next: NextFunction):
       body == null ||
       (typeof body === "string" && (body.trim() === "" || body.trim() === "{}")) ||
       (typeof body === "object" && Object.keys(body as object).length === 0);
-    if (!empty) {
+    const sdkError = bareSdkError(body);
+    const hasEnvelope = typeof res.getHeader("payment-required") === "string";
+    // The adapter's settlement catch-all sends the bare code with no envelope.
+    if (!empty && !(sdkError !== undefined && (hasEnvelope || sdkError === "settlement_failed"))) {
       // Non-empty 402: pass through, except clarify a facilitator settlement
       // revert (object body, or a JSON-string body via res.send).
       if (typeof body === "object" && body !== null && !Array.isArray(body)) {
